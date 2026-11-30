@@ -101,6 +101,7 @@ function calendarEvents(path) {
 }
 
 const calls = [];
+let heldService = null;
 let tourSeen = true;
 const wsCalls = [];
 const stamp = (id) => ({ entity_id: id, state: "on", last_updated: "1", attributes: {} });
@@ -151,6 +152,7 @@ const hass = {
   },
   callService: async (domain, service, data, target) => {
     calls.push({ domain, service, data, target });
+    if (heldService && heldService.service === service) await new Promise((resolve) => { heldService.release = resolve; });
     // Like the integration: every change made by you starts a hold of the default length, and the schedule takes back over on request.
     if ((domain === "light" && service === "turn_on") || ["show_saved_effect", "show_effect", "show_pattern"].includes(service)) Object.assign(STATE.control, { by: "you", lit: true, until: inHours(1) });
     if (domain === "light" && service === "turn_off") Object.assign(STATE.control, { by: "you", lit: false, until: inHours(1) });
@@ -447,7 +449,29 @@ async function testPage() {
   await tick();
   drawer = $(".drawer");
   check("schedules: a free day starts a new schedule there", drawer.querySelector("h2").textContent === "New schedule" && $('[data-in="drawer-month"][data-key="start"]').value === "3" && $('[data-in="drawer-day"][data-key="start"]').value === "15");
+  check("schedules: the editor has no note about built-in effects", !drawer.textContent.includes("Built-in effects"));
+  check("schedules: free dates show no clash", $(".drawer .date-clash").textContent === "" && !act("save-schedule").disabled);
+  await choose($('[data-in="drawer-month"][data-key="end"]'), "12");
+  await type($('[data-in="drawer-day"][data-key="end"]'), "5");
+  check("schedules: dates that run into another schedule say so, and Save stays off",
+    $(".drawer .date-clash").textContent === "Schedule 6 (CHRISTMAS) already runs on Dec 1 – Dec 27, and the controller allows one schedule per date." && act("save-schedule").disabled, $(".drawer .date-clash").textContent);
+  await choose($('[data-in="drawer-month"][data-key="end"]'), "3");
+  await type($('[data-in="drawer-day"][data-key="end"]'), "15");
+  check("schedules: moving them clear of it clears the clash", $(".drawer .date-clash").textContent === "" && !act("save-schedule").disabled);
+  heldService = { service: "set_schedule" };
   act("save-schedule").click();
+  await tick();
+  act("view", "list").click();
+  await tick();
+  const saving = $(".list button.saving");
+  check("schedules: a saved schedule is listed at once, marked Saving", !!saving && saving.querySelector("b").textContent === "Mar 15" && saving.lastElementChild.textContent === "Saving…" && saving.disabled,
+    saving ? saving.textContent : "none");
+  heldService.release();
+  heldService = null;
+  await tick();
+  await tick();
+  check("schedules: once the controller confirms, the Saving mark goes", !$(".list button.saving"));
+  act("view", "year").click();
   await tick();
   check("schedules: the new schedule starts at sunset", JSON.stringify(last().data) === JSON.stringify({ effect: "CANADA DAY", start_date: "2000-03-15", end_date: "2000-03-15", on_sun: "sunset", on_offset: 0, off_time: "23:00" }), JSON.stringify(last()));
   act("view", "month").click();
@@ -459,7 +483,7 @@ async function testPage() {
   check("schedules: the list leads with the holiday, or the dates when there is none", rows.map((r) => r.querySelector("b").textContent).join("|") === "Jun 19|Jul 4|Oct 31|Thanksgiving|Dec 1 – Dec 27"
     && rows[3].querySelector("small").textContent === "Nov 24 – Nov 30", rows.map((r) => r.querySelector("b").textContent).join("|"));
   check("schedules: the list shows times, All day, and the effect", rows[4].querySelector(".mono").textContent === "Sunset − 15 min – 07:06" && rows[1].querySelector(".mono").textContent === "All day"
-    && rows[1].lastElementChild.textContent === "CANADA DAY", rows.map((r) => r.querySelector(".mono").textContent).join("|"));
+    && rows[1].children[3].textContent === "CANADA DAY" && rows[1].lastElementChild.textContent === "", rows.map((r) => r.querySelector(".mono").textContent).join("|"));
   rows[1].click();
   await tick();
   check("schedules: an all-day schedule opens with All day on and no times", act("all-day").getAttribute("aria-checked") === "true" && !act("time-mode", "on"));
@@ -479,7 +503,7 @@ async function testPage() {
   const held = $(".list button.waiting");
   check("holidays: the waiting schedule leads with its holiday", held.querySelector("b").textContent === "Diwali", held.querySelector("b").textContent);
   check("holidays: the waiting Diwali schedule says when it lights and when it goes back on",
-    held.querySelector("small").textContent === "Follows Diwali, skips 2027. Next on Tue Oct 17, 2028; on the controller from Oct 18, 2027", held.querySelector("small").textContent);
+    held.lastElementChild.textContent === "Follows Diwali, skips 2027. Next on Tue Oct 17, 2028; on the controller from Oct 18, 2027" && !held.querySelector("small"), held.lastElementChild.textContent);
   held.click();
   await tick();
   check("holidays: it opens as a waiting schedule following Diwali", $(".drawer h2").textContent === "Waiting schedule" && $('[data-in="drawer-holiday"]').value === "diwali"
@@ -735,7 +759,7 @@ async function run() {
     const page = makePage();
     await tick();
     const key = hash.slice(5).replace("-narrow", "");
-    const view = { month: "schedules", list: "schedules", drawer: "schedules", allday: "schedules", holiday: "schedules", drag: "patterns", "settings-test": "settings" }[key] || key;
+    const view = { month: "schedules", list: "schedules", drawer: "schedules", allday: "schedules", clash: "schedules", saving: "schedules", holiday: "schedules", drag: "patterns", "settings-test": "settings" }[key] || key;
     inside(page).$(`[data-act="tab"][data-key="${view}"]`).click();
     await tick();
     if (key === "month" || key === "list") {
@@ -758,6 +782,21 @@ async function run() {
       tiles[0].querySelector(".sw").dispatchEvent(new PointerEvent("pointerdown", at(from.left + 19, from.top + 19)));
       window.dispatchEvent(new PointerEvent("pointermove", at(from.left + 40, from.top + 19)));
       window.dispatchEvent(new PointerEvent("pointermove", at(onto.right - 20, onto.top + 30)));
+    }
+    if (key === "clash" || key === "saving") {
+      inside(page).$$(".mini")[2].querySelectorAll('.g span[data-act="day"]')[14].click();
+      await tick();
+    }
+    if (key === "clash") {
+      await choose(inside(page).$('[data-in="drawer-month"][data-key="end"]'), "12");
+      await type(inside(page).$('[data-in="drawer-day"][data-key="end"]'), "5");
+    }
+    if (key === "saving") {
+      heldService = { service: "set_schedule" };
+      inside(page).$('[data-act="save-schedule"]').click();
+      await tick();
+      inside(page).$('[data-act="view"][data-key="list"]').click();
+      await tick();
     }
     if (key === "allday") {
       inside(page).$$(".mini")[6].querySelectorAll('.g span[data-act="day"]')[3].click();

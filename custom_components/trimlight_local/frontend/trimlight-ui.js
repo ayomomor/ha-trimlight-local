@@ -434,6 +434,7 @@ const PAGE_STYLE = `
   .sync[hidden] { display: none; }
   @keyframes sync { from { opacity: 0.25; } to { opacity: 1; } }
   .list button.waiting { border-style: dashed; }
+  .list button.saving { color: inherit; opacity: 0.6; cursor: default; }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; min-width: 0; box-shadow: var(--ha-card-box-shadow, none); }
   .card h2 { margin: 0 0 4px; font-size: 17px; font-weight: 500; }
   .sub { color: var(--muted); margin: 0 0 12px; font-size: 13px; }
@@ -550,9 +551,10 @@ const PAGE_STYLE = `
   .month .bars { position: absolute; inset: 26px 0 auto; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px 0; padding: 0 3px; pointer-events: none; }
   .month .bars button { pointer-events: auto; border: 0; border-radius: 6px; padding: 3px 8px; font-size: 12px; color: #fff; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 2px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
   .month .bars button.daily { opacity: 0.75; border: 1px dashed rgba(255, 255, 255, 0.7); }
-  .list { display: grid; gap: 8px; }
-  .list button { display: grid; grid-template-columns: 6px 150px 190px minmax(0, 1fr); gap: 14px; align-items: center; text-align: left; border: 1px solid var(--line); background: var(--surface); padding: 12px; border-radius: var(--radius-s); }
-  .list button i { align-self: stretch; border-radius: 3px; }
+  .list { display: grid; grid-template-columns: max-content fit-content(30%) fit-content(30%) fit-content(25%) minmax(0, 1fr); gap: 8px 24px; }
+  .list > p { grid-column: 1 / -1; }
+  .list button { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; text-align: left; border: 1px solid var(--line); background: var(--surface); padding: 12px; border-radius: var(--radius-s); }
+  .list button i { width: 6px; align-self: stretch; border-radius: 3px; }
   .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(400px, 100%); background: var(--surface); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0, 0, 0, 0.2); z-index: 10; padding: 20px; display: grid; gap: 14px; align-content: start; overflow-y: auto; }
   .drawer h2 { margin: 0; font-size: 18px; font-weight: 500; }
   .drawer .seg { justify-self: start; }
@@ -564,7 +566,7 @@ const PAGE_STYLE = `
   .years { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
   .years li { display: flex; flex-wrap: wrap; gap: 4px 10px; }
   .years b { font-family: var(--mono); font-weight: 500; min-width: 40px; }
-  .years .clash { color: var(--danger); }
+  .years .clash, .note.clash { color: var(--danger); }
 
   .daily { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
   .switch { width: 40px; height: 22px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); position: relative; padding: 0; flex: none; }
@@ -608,7 +610,8 @@ const PAGE_STYLE = `
     .patterns, .split, .year, .two { grid-template-columns: minmax(0, 1fr); }
     .rail { grid-auto-flow: column; grid-auto-columns: 150px; overflow-x: auto; max-height: none; padding-bottom: 4px; }
     .detail { position: static; order: -1; }
-    .list button { grid-template-columns: 6px minmax(0, 1fr); }
+    .list { grid-template-columns: minmax(0, 1fr); }
+    .list button { grid-template-columns: 6px minmax(0, 1fr); column-gap: 14px; }
     .list button span:nth-child(n + 3) { grid-column: 2; }
     .month .bars button { font-size: 0; height: 7px; padding: 0; }
     .slider { grid-template-columns: 78px minmax(0, 1fr) 40px; }
@@ -1475,19 +1478,20 @@ class TrimlightPanel extends HTMLElement {
     const s = this._s;
     const data = this._data;
     const mode = this._modeState();
-    const sorted = [...data.calendar].sort((a, b) => a.start[0] - b.start[0] || a.start[1] - b.start[1]);
+    const calendar = this._shownCalendar();
+    const sorted = [...calendar].sort((a, b) => a.start[0] - b.start[0] || a.start[1] - b.start[1]);
     const range = (x) => (x.start[0] === x.end[0] && x.start[1] === x.end[1] ? shortDay(x.start) : `${shortDay(x.start)} – ${shortDay(x.end)}`);
     const onText = (x) => (x.all_day ? "All day" : x.on_sun ? sunLabel(x.on_sun) : x.on);
     const times = (x) => (x.all_day ? "All day" : `${onText(x)} – ${offText(x)}`);
     const headline = (x) => (x.holiday ? esc(this._holidayName(x.holiday.key)) : range(x));
-    const underneath = (x) => (x.holiday ? `${range(x)}${x.holiday.skips && x.holiday.skips.length ? ` · skips ${x.holiday.skips.map((k) => k.year).join(", ")}` : ""}` : "");
+    const notes = (x) => (x.saving ? "Saving…" : x.holiday && x.holiday.skips && x.holiday.skips.length ? `Skips ${x.holiday.skips.map((k) => k.year).join(", ")}` : "");
     const offText = (x) => (x.off_sun ? sunLabel(x.off_sun) : x.off === "00:00" ? "Midnight" : `${x.off}${!x.on_sun && x.off <= x.on ? " next day" : ""}`);
     const sunWarning = data.sun && data.sun.location_ok === false
       ? `<div class="warn-box"><b>Check the home location.</b> Home Assistant's home location doesn't match its time zone, so sunset and sunrise times would come out wrong. Set it under Settings → System → Home information before using them.</div>` : "";
     const waiting = data.waiting || [];
     const stuck = [...data.calendar, ...waiting].filter((x) => x.holiday && x.holiday.problem)
       .map((x) => `<div class="warn-box"><b>${typeof x.id === "number" ? `Schedule ${x.id} didn't move.` : `The waiting ${esc(this._holidayName(x.holiday.key))} schedule is stuck.`}</b><span>${esc(x.holiday.problem)}</span><button class="btn tonal" type="button" data-act="edit" data-key="${x.id}">Open it</button></div>`).join("");
-    const waitingRow = (w) => `<button type="button" class="waiting" data-act="edit" data-key="${w.id}"><i style="background:${this._colourOf(w.effect)}"></i><span><b>${esc(this._holidayName(w.holiday.key))}</b><small class="note" style="display:block">${esc(this._waitingText(w))}</small></span><span class="mono">${esc(times(w))}</span><span>${esc(w.effect || "Unknown effect")}</span></button>`;
+    const waitingRow = (w) => `<button type="button" class="waiting" data-act="edit" data-key="${w.id}"><i style="background:${this._colourOf(w.effect)}"></i><span><b>${esc(this._holidayName(w.holiday.key))}</b></span><span class="mono">${esc(times(w))}</span><span>${esc(w.effect || "Unknown effect")}</span><span class="note">${esc(this._waitingText(w))}</span></button>`;
     const c = data.control || {};
     const paused = c.by === "schedule" ? "" : `<div class="warn-box">${icon("clock")}<span><b>Schedules are paused</b> while ${c.by === "app" ? "a change made in the Trimlight app" : "your change"} is showing. ${c.until ? `They take over again at ${clockTime(c.until)}.` : "It stays until you change it."}</span>
         <button class="btn tonal" type="button" data-act="resume">Back to schedule</button></div>`;
@@ -1503,7 +1507,7 @@ class TrimlightPanel extends HTMLElement {
         const first = new Date(year, mi, 1).getDay();
         const days = new Date(year, mi + 1, 0).getDate();
         const cells = Array.from({ length: first }, () => '<span class="blank"></span>').concat(Array.from({ length: days }, (_, k) => {
-          const x = data.calendar.find((c) => covers(c, mi + 1, k + 1));
+          const x = calendar.find((c) => covers(c, mi + 1, k + 1));
           const isToday = mi === today.getMonth() && k + 1 === today.getDate();
           return `<span class="${x ? "on" : ""} ${isToday ? "today" : ""}" data-act="day" data-key="${mi + 1}-${k + 1}" ${x ? `style="background:${this._colourOf(x.effect)}" title="${esc(x.effect || "")}, ${esc(onText(x))}"` : 'title="Add a schedule"'}>${k + 1}</span>`;
         }));
@@ -1521,11 +1525,11 @@ class TrimlightPanel extends HTMLElement {
         const bars = [];
         let k = 0;
         while (k < 7) {
-          const x = [...data.calendar, ...waiting].find((c) => this._coversOn(c, days[k]));
+          const x = [...calendar, ...waiting].find((c) => this._coversOn(c, days[k]));
           if (!x) { k++; continue; }
           let e = k;
           while (e + 1 < 7 && this._coversOn(x, days[e + 1])) e++;
-          bars.push(`<button type="button" data-act="edit" data-key="${x.id}" style="grid-column:${k + 1} / ${e + 2};background:${this._colourOf(x.effect)}" title="${esc(x.effect || "")}, ${esc(times(x))}">${esc(onText(x))} ${esc(x.effect || "")}</button>`);
+          bars.push(`<button type="button" ${x.saving ? "disabled" : `data-act="edit" data-key="${x.id}"`} style="grid-column:${k + 1} / ${e + 2};background:${this._colourOf(x.effect)}" title="${esc(x.effect || "")}, ${esc(times(x))}">${esc(onText(x))} ${esc(x.effect || "")}</button>`);
           k = e + 1;
         }
         data.daily.forEach((d, i) => {
@@ -1537,7 +1541,7 @@ class TrimlightPanel extends HTMLElement {
       }
       body = `<div class="month"><div class="dow">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<span>${d}</span>`).join("")}</div>${rows}</div>`;
     } else {
-      body = `<div class="list">${sorted.length ? sorted.map((x) => `<button type="button" data-act="edit" data-key="${x.id}"><i style="background:${this._colourOf(x.effect)}"></i><span><b>${headline(x)}</b>${x.holiday ? `<small class="note" style="display:block">${underneath(x)}</small>` : ""}</span><span class="mono">${esc(times(x))}</span><span>${esc(x.effect || "Unknown effect")}</span></button>`).join("") : '<p class="note">No schedules yet.</p>'}${waiting.map(waitingRow).join("")}</div>`;
+      body = `<div class="list">${sorted.length ? sorted.map((x) => `<button type="button" ${x.saving ? 'class="saving" disabled' : `data-act="edit" data-key="${x.id}"`}><i style="background:${this._colourOf(x.effect)}"></i><span><b>${headline(x)}</b>${x.holiday ? `<small class="note" style="display:block">${range(x)}</small>` : ""}</span><span class="mono">${esc(times(x))}</span><span>${esc(x.effect || "Unknown effect")}</span><span class="note">${notes(x)}</span></button>`).join("") : '<p class="note">No schedules yet.</p>'}${waiting.map(waitingRow).join("")}</div>`;
     }
     return `${head}${body}<p class="note" style="margin-top:14px">Each schedule repeats every year, one per date, or follows a holiday such as Easter or Thanksgiving and moves with it. Times can follow sunset or sunrise. Home Assistant keeps both up to date. Saving carries on in the background: ${SCHEDULE_PAUSE}.</p>`;
   }
@@ -1588,6 +1592,7 @@ class TrimlightPanel extends HTMLElement {
           if (!ev.detail.value) return;
           const [, month, day] = String(ev.detail.value).split("-").map(Number);
           this._s.drawer[key] = [month, day];
+          this._refreshDateClash();
         });
       }
     }
@@ -1623,14 +1628,14 @@ class TrimlightPanel extends HTMLElement {
       ${data.holidays && data.holidays.length ? `<div class="field"><span class="label">Dates</span><div class="seg" role="group" aria-label="Dates">${[["fixed", "Same every year"], ["holiday", "Follow a holiday"]].map(([k, l]) => `<button type="button" data-act="date-mode" data-key="${k}" aria-pressed="${dr.dateMode === k}">${l}</button>`).join("")}</div></div>` : ""}
       ${dr.dateMode === "holiday" ? this._holidayFields() : this._haControls ? this._dateFields() : `<div class="dates"><label class="field"><span class="label">From</span><span class="row">${monthSel("start")}<input class="input mono" style="width:64px" type="number" min="1" max="31" value="${dr.start[1]}" data-in="drawer-day" data-key="start"></span></label>
         <label class="field"><span class="label">To</span><span class="row">${monthSel("end")}<input class="input mono" style="width:64px" type="number" min="1" max="31" value="${dr.end[1]}" data-in="drawer-day" data-key="end"></span></label></div>`}
+      ${dr.dateMode === "holiday" ? "" : `<div class="date-clash">${this._dateClashNote()}</div>`}
       ${existing && existing.sun_stopped ? this._sunStopped(existing.sun_stopped) : ""}
       <div class="row"><span class="label">All day</span><span class="grow"></span><button class="switch" type="button" role="switch" data-act="all-day" aria-checked="${dr.allDay}" aria-label="All day"></button></div>
       ${dr.allDay ? "" : `${this._timeSet("On", dr.on, "on")}${this._timeSet("Off", dr.off, "off")}
       ${this._sunNote(dr.on, dr.off)}
       <p class="note">An off time earlier than the on time is on the next day, so 12:00 AM is midnight.</p>`}
-      <p class="note">Built-in effects can't be scheduled directly: save one on the Effects tab first.</p>
       ${existing && existing.holiday && existing.holiday.problem ? `<div class="warn-box"><b>${dr.waiting ? "It's stuck." : "It didn't move."}</b><span>${esc(existing.holiday.problem)}</span></div>` : ""}
-      <div class="actions"><button class="btn primary" type="button" data-act="save-schedule" ${dr.dateMode === "holiday" && dr.from > dr.to ? "disabled" : ""}>${icon("save")}Save</button>${existing ? `<button class="btn ghost danger" type="button" data-act="delete-schedule">${icon("trash")}Delete</button>` : ""}</div>
+      <div class="actions"><button class="btn primary" type="button" data-act="save-schedule" ${this._saveBlocked() ? "disabled" : ""}>${icon("save")}Save</button>${existing ? `<button class="btn ghost danger" type="button" data-act="delete-schedule">${icon("trash")}Delete</button>` : ""}</div>
     </aside>`;
   }
 
@@ -1680,7 +1685,40 @@ class TrimlightPanel extends HTMLElement {
     const list = this.shadowRoot.querySelector(".drawer .years");
     if (list) list.innerHTML = this._holidayPreview();
     const save = this.shadowRoot.querySelector('.drawer [data-act="save-schedule"]');
-    if (save) save.disabled = this._s.drawer.from > this._s.drawer.to;
+    if (save) save.disabled = this._saveBlocked();
+  }
+
+  _saveBlocked() {
+    const dr = this._s.drawer;
+    return dr.dateMode === "holiday" ? dr.from > dr.to : !!this._dateClash();
+  }
+
+  _dateClash() {
+    const dr = this._s.drawer;
+    if (!dr || dr.dateMode === "holiday") return null;
+    const days = [];
+    const day = new Date(2000, dr.start[0] - 1, dr.start[1]);
+    for (let n = 0; n < 366; n += 1) {
+      days.push([day.getMonth() + 1, day.getDate()]);
+      if (day.getMonth() + 1 === dr.end[0] && day.getDate() === dr.end[1]) break;
+      day.setDate(day.getDate() + 1);
+    }
+    return this._data.calendar.find((x) => x.id !== dr.id && days.some(([m, d]) => covers(x, m, d))) || null;
+  }
+
+  _dateClashNote() {
+    const x = this._dateClash();
+    if (!x) return "";
+    const range = x.start[0] === x.end[0] && x.start[1] === x.end[1] ? shortDay(x.start) : `${shortDay(x.start)} – ${shortDay(x.end)}`;
+    const name = x.holiday ? `The ${this._holidayName(x.holiday.key)} schedule` : `Schedule ${x.id}`;
+    return `<p class="note clash">${esc(name)}${x.effect ? ` (${esc(x.effect)})` : ""} already runs on ${range}, and the controller allows one schedule per date.</p>`;
+  }
+
+  _refreshDateClash() {
+    const box = this.shadowRoot.querySelector(".drawer .date-clash");
+    if (box) box.innerHTML = this._dateClashNote();
+    const save = this.shadowRoot.querySelector('.drawer [data-act="save-schedule"]');
+    if (save) save.disabled = this._saveBlocked();
   }
 
   _holidayName(key) {
@@ -2229,7 +2267,7 @@ class TrimlightPanel extends HTMLElement {
         this._markDaily(t.dataset.key);
         return;
       }
-      case "drawer-day": s.drawer[t.dataset.key][1] = clamp(parseInt(t.value, 10) || 1, 1, 31); return;
+      case "drawer-day": s.drawer[t.dataset.key][1] = clamp(parseInt(t.value, 10) || 1, 1, 31); this._refreshDateClash(); return;
       case "drawer-hoff": s.drawer[t.dataset.key] = clamp(parseInt(t.value, 10) || 0, -60, 60); this._refreshHolidayPreview(); return;
       case "ctl-name": {
         s.ctlName = t.value;
@@ -2261,7 +2299,7 @@ class TrimlightPanel extends HTMLElement {
       case "follow-delay": this._sendFollow({ delay_ms: Number(t.value) }); return;
       case "drawer-effect": s.drawer.effect = t.value; return;
       case "drawer-holiday": s.drawer.holiday = t.value; this._refreshHolidayPreview(); return;
-      case "drawer-month": s.drawer[t.dataset.key][0] = Number(t.value); return;
+      case "drawer-month": s.drawer[t.dataset.key][0] = Number(t.value); this._refreshDateClash(); return;
       case "daily-effect": { const d = s.daily[Number(t.dataset.key)]; d.effect = t.value; d.dirty = true; break; }
       case "controller": this._entity = t.value; this._data = null; this._host.update(this._hass, this._entity); return;
       case "port-on": s.ports.rows[Number(t.dataset.key)].enabled = t.checked; s.ports.dirty = true; this._refreshPorts(); return;
@@ -2380,8 +2418,51 @@ class TrimlightPanel extends HTMLElement {
     const fields = { effect: dr.effect, ...dates, ...time("on", dr.on), ...time("off", dr.off) };
     if (dr.id !== null) fields.schedule_id = dr.id;
     if (dr.waiting) fields.waiting_id = dr.waiting;
-    this._call(DOMAIN, "set_schedule", fields, { entity_id: this._data.entities.calendar }, dr.id === null ? "Schedule saved." : `Schedule ${dr.id} saved.`,
-      { apply: () => { this._s.drawer = null; }, undo: () => { this._s.drawer = dr; }, confirm: true });
+    const pending = this._pendingSchedule(dr);
+    this._call(DOMAIN, "set_schedule", fields, { entity_id: this._data.entities.calendar }, dr.id === null ? "Schedule saved." : `Schedule ${dr.id} saved.`, {
+      apply: () => {
+        this._s.drawer = null;
+        if (pending) this._s.saving = [...(this._s.saving || []), pending];
+      },
+      undo: () => {
+        this._s.drawer = dr;
+        this._dropSaving(pending);
+      },
+      after: () => this._dropSaving(pending),
+      confirm: true,
+    });
+  }
+
+  _pendingSchedule(dr) {
+    if (dr.waiting) return null;
+    let start = dr.start;
+    let end = dr.end;
+    let holiday = null;
+    if (dr.dateMode === "holiday") {
+      const rule = this._data.holidays.find((h) => h.key === dr.holiday);
+      const [w] = rule ? holidayWindows(rule, dr.from, dr.to, 1) : [];
+      if (!w) return null;
+      start = [w[1].getMonth() + 1, w[1].getDate()];
+      end = [w[2].getMonth() + 1, w[2].getDate()];
+      holiday = { key: dr.holiday, start_offset: dr.from, end_offset: dr.to, skips: [] };
+    }
+    const sun = (t) => (dr.allDay || t.mode === "time" ? null : { event: t.mode, offset: t.offset });
+    const clock = (t, allDay) => (dr.allDay ? allDay : t.mode === "time" ? t.clock : null);
+    return {
+      id: dr.id,
+      item: { id: dr.id === null ? `saving-${Date.now()}` : dr.id, effect: dr.effect, start: [...start], end: [...end], on: clock(dr.on, "00:00"), off: clock(dr.off, "23:59"),
+        on_sun: sun(dr.on), off_sun: sun(dr.off), all_day: dr.allDay, holiday, saving: true },
+    };
+  }
+
+  _dropSaving(pending) {
+    if (pending) this._s.saving = (this._s.saving || []).filter((p) => p !== pending);
+  }
+
+  _shownCalendar() {
+    const saving = this._s.saving || [];
+    const shown = this._data.calendar.map((c) => (saving.find((p) => p.id === c.id) || { item: c }).item);
+    return [...shown, ...saving.filter((p) => p.id === null).map((p) => p.item)];
   }
 
   _saveDaily(index) {
