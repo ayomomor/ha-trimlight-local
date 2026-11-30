@@ -111,6 +111,8 @@ const hass = {
     "select.porch_mode": { ...stamp("select.porch_mode"), state: "off" },
     "calendar.porch_schedules": stamp("calendar.porch_schedules"),
     "media_player.kitchen": { ...stamp("media_player.kitchen"), state: "idle", attributes: { friendly_name: "Kitchen" } },
+    "media_player.playroom_receiver": { ...stamp("media_player.playroom_receiver"), state: "idle", attributes: { friendly_name: "Playroom Receiver" } },
+    "media_player.playroom_receiver_2": { ...stamp("media_player.playroom_receiver_2"), state: "idle", attributes: { friendly_name: "Playroom Receiver" } },
   },
   entities: Object.fromEntries(["light.porch", "select.porch_mode", "calendar.porch_schedules"].map((id) => [id, { entity_id: id, platform: "trimlight_local", device_id: "dev1" }])),
   callWS: async (msg) => {
@@ -408,6 +410,8 @@ async function testPage() {
   act("music-source", "ha").click();
   await tick();
   check("music: Home Assistant music asks for a speaker first", !!$('[data-in="follow-speaker"]') && [...$('[data-in="follow-speaker"]').options].some((o) => o.value === "media_player.kitchen" && o.textContent === "Kitchen") && act("follow", "on").disabled && $(".follow-status").textContent === "Pick the speaker that plays your music.");
+  check("music: speakers with the same name are told apart", [...$('[data-in="follow-speaker"]').options].map((o) => o.textContent).filter((t) => t.startsWith("Playroom")).join("|") === "Playroom Receiver (media_player.playroom_receiver)|Playroom Receiver (media_player.playroom_receiver_2)",
+    [...$('[data-in="follow-speaker"]').options].map((o) => o.textContent).join("|"));
   await choose($('[data-in="follow-speaker"]'), "media_player.kitchen");
   check("music: picking a speaker saves it", JSON.stringify(wsCalls.at(-1)) === JSON.stringify({ type: "trimlight_local/music_follow", entity_id: "light.porch", speaker: "media_player.kitchen" }), JSON.stringify(wsCalls.at(-1)));
   STATE.control.music.speaker = "media_player.kitchen";
@@ -750,6 +754,16 @@ async function testHaControls() {
   act("tab", "daily").click();
   await tick();
   check("ha controls: the daily schedules use them too", !!$('ha-selector[data-ha="time"][data-key="daily0on"]') && !$('[data-in="clock"]'));
+  act("tab", "music").click();
+  await tick();
+  act("music-source", "ha").click();
+  await tick();
+  const speaker = $('ha-selector[data-ha="speaker"]');
+  check("ha controls: the speaker uses Home Assistant's entity picker for media players", !!speaker && speaker.selector.entity.filter.domain === "media_player" && speaker.required === false && !$('[data-in="follow-speaker"]'));
+  const asked = wsCalls.length;
+  change(speaker, "media_player.kitchen");
+  await tick();
+  check("ha controls: picking a speaker there saves it", wsCalls.length === asked + 1 && wsCalls.at(-1).speaker === "media_player.kitchen", JSON.stringify(wsCalls.slice(asked)));
   page.remove();
 }
 

@@ -1412,6 +1412,7 @@ class TrimlightPanel extends HTMLElement {
     const follow = this._data.control.music;
     const source = s.musicSource || (follow.on ? "ha" : "aux");
     const speakers = Object.keys(this._hass.states).filter((id) => id.startsWith("media_player.")).map((id) => [id, this._hass.states[id].attributes.friendly_name || id]).sort((a, b) => a[1].localeCompare(b[1]));
+    const repeated = new Set(speakers.map(([, name]) => name).filter((name, i, all) => all.indexOf(name) !== i));
     const action = source === "ha"
       ? (follow.on
         ? `<button class="btn" type="button" data-act="follow" data-key="off">${icon("music")}Stop following</button>`
@@ -1428,7 +1429,9 @@ class TrimlightPanel extends HTMLElement {
             <label data-act="music-source" data-key="ha" aria-pressed="${source === "ha"}"><span><b>Music played through Home Assistant</b><small>The lights follow a speaker while it plays a song Home Assistant can read itself, such as a file in My media. Spotify and radio apps don't share their sound.</small></span></label>
           </div>
           ${source === "ha" ? `<div class="follow">
-            <label class="field"><span class="label">Speaker</span><select class="select" data-in="follow-speaker"><option value="">Pick a speaker</option>${speakers.map(([id, name]) => `<option value="${esc(id)}" ${id === follow.speaker ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+            ${this._haControls
+              ? `<div class="field"><span class="label">Speaker</span><ha-selector data-ha="speaker" data-key="speaker" data-value="${esc(follow.speaker || "")}"></ha-selector></div>`
+              : `<label class="field"><span class="label">Speaker</span><select class="select" data-in="follow-speaker"><option value="">Pick a speaker</option>${speakers.map(([id, name]) => `<option value="${esc(id)}" ${id === follow.speaker ? "selected" : ""}>${esc(repeated.has(name) ? `${name} (${id})` : name)}</option>`).join("")}</select></label>`}
             <div class="slider"><span class="label">Delay</span><input type="range" min="${follow.delay_range[0]}" max="${follow.delay_range[1]}" step="50" value="${follow.delay_ms}" data-in="follow-delay"><output>${follow.delay_ms} ms</output></div>
             <p class="note">Raise the delay if the lights run ahead of the music, lower it if they lag behind.</p>
             <p class="follow-status" role="status">${esc(this._followText())}</p>
@@ -1567,7 +1570,15 @@ class TrimlightPanel extends HTMLElement {
       const key = node.dataset.key;
       if (node.dataset.label) node.label = node.dataset.label;
       if (node.dataset.helper) node.helper = node.dataset.helper;
-      if (node.dataset.ha === "time") {
+      if (node.dataset.ha === "speaker") {
+        node.selector = { entity: { filter: { domain: "media_player" } } };
+        node.required = false;
+        node.value = node.dataset.value || undefined;
+        node.addEventListener("value-changed", (ev) => {
+          const speaker = ev.detail.value || null;
+          this._sendFollow({ speaker, ...(speaker ? {} : { on: false }) });
+        });
+      } else if (node.dataset.ha === "time") {
         node.selector = { time: { no_second: true } };
         node.value = node.dataset.value;
         node.addEventListener("value-changed", (ev) => {
