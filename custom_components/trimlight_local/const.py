@@ -4,6 +4,7 @@ from .effects import CUSTOM_MODES_V2
 from .trimlight import Repeat
 
 DOMAIN = "trimlight_local"
+DATA_VERSION = f"{DOMAIN}_version"
 CONF_DEVICE_CODE = "device_code"
 
 DEFAULT_SPEED = 100

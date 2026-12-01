@@ -254,7 +254,14 @@ The integration adds **Trimlight** to the sidebar, a local stand-in for the phon
   - what is showing, and whether the lights are **On schedule** or **On**. While On, a countdown of the time left and what the schedules do after that.
   - **On schedule** and **On**. **On** asks how long: 30 minutes, 1, 2 or 4 hours, until the schedule changes, or until you change it. It starts with the pattern or effect you picked, if any. A timed choice runs its full length, even past a schedule's own on or off time.
   - **?** opens help. A short walkthrough shows the first time each Home Assistant user opens the page, and help can show it again.
+  - If Home Assistant has been updated since the page was opened, a note at the top says to reload it.
   - Leaving the page while the lights are still On, after you switched them from On schedule, asks first: back to schedule, leave them On, or stay. Closing the tab gets the browser's own question, and the browser's back button a reminder afterwards with **Back to schedule**.
+- **Schedules**, where the page opens, unless the lights are On; then it opens on the pattern or effect that is showing:
+  - Views: **Year** (12 small months, coloured like each schedule's pattern), **Month** (multi-day bars) and **List**. The list shows each schedule under its holiday, or its dates when it doesn't follow one, with its times, effect and any notes, such as the years a holiday schedule skips.
+  - Click a day to open its schedule, or to add one starting that day. The editor opens at the side. A new schedule starts at sunset and ends at midnight.
+  - On and off times can be clock times or follow sunset or sunrise, with an offset before or after. Times, dates and offsets use Home Assistant's own time, date and offset controls.
+  - **All day** runs a schedule from midnight at the start of its first date to midnight at the end of its last date. The controller stores it as 00:00 to 23:59, as the Trimlight app does, so the lights are off for the last minute of each day. Home Assistant's calendar shows these as all-day events.
+  - Dates can be the same every year, or follow a holiday such as Easter or Thanksgiving. The editor previews the coming three years and flags any that would overlap another schedule. Dates that are the same every year can't overlap another schedule, since the controller allows one schedule per date; the editor says which schedule is in the way and keeps Save off until the dates are clear.
 - **Patterns**: create, edit and save patterns.
   - Saved patterns are listed down the side; nothing is picked when the page opens. Tapping one opens it. While the lights are On, it also shows on the roof straight away and your edits show live; while they are On schedule, it waits for **On**. A pattern on the roof that isn't saved is listed as "Unsaved pattern on the roof".
   - Colours are tiles, with dot counts, a palette, any custom colour, and "no colour" for unlit dots. Drag a tile to move it along the lights, or drag a palette colour onto a tile to change it; on a phone, drag by the colour circle.
@@ -263,15 +270,9 @@ The integration adds **Trimlight** to the sidebar, a local stand-in for the phon
 - **Effects**: all 180 built-in effects.
   - Search, filter by motion (snake, wave, comet…) or colour, and star favourites; favourites are kept in Home Assistant.
   - Tapping one picks it, and shows it on the lights while they are On. Speed, length, brightness and direction sit beside it, and **Save** puts it in the controller's library so schedules can use it. The controller saves whatever is showing, so saving shows the effect; lights that were on schedule go back to it afterwards.
-- **Music**: the 18 music effects, with colour, length and sensitivity, driven by the controller's own audio (AUX) input or by a speaker playing music through Home Assistant.
-- **Schedules**:
-  - Views: **Year** (12 small months, coloured like each schedule's pattern), **Month** (multi-day bars) and **List**. The list shows each schedule under its holiday, or its dates when it doesn't follow one, with its times, effect and any notes, such as the years a holiday schedule skips.
-  - Click a day to open its schedule, or to add one starting that day. The editor opens at the side.
-  - On and off times can be clock times or follow sunset or sunrise, with an offset before or after. Times, dates and offsets use Home Assistant's own time, date and offset controls.
-  - **All day** runs a schedule from midnight at the start of its first date to midnight at the end of its last date. The controller stores it as 00:00 to 23:59, as the Trimlight app does, so the lights are off for the last minute of each day. Home Assistant's calendar shows these as all-day events.
-  - Dates can be the same every year, or follow a holiday such as Easter or Thanksgiving. The editor previews the coming three years and flags any that would overlap another schedule.
-- **Daily**: both daily schedules, with a 24-hour bar showing when each is on.
 - **Combined effect**: the saved effects it plays in turn, the minutes each plays, and a one-cycle timeline.
+- **Music**: the 18 music effects, with colour, length and sensitivity, driven by the controller's own audio (AUX) input or by a speaker playing music through Home Assistant.
+- **Daily**: both daily schedules, with a 24-hour bar showing when each is on.
 - **Settings**:
   - **Disable the lights** turns them off and pauses the schedules, for example while you're away, until you enable them again.
   - **Changes from the phone app and automations**: how long those last, since they can't ask.
@@ -280,7 +281,7 @@ The integration adds **Trimlight** to the sidebar, a local stand-in for the phon
     - **LED chip**: tap a chip type to try it. Flickering or random colours mean the chip type is wrong.
     - **Colour order**: tap one to try it, or use **Find the right order**: it shows red, then green, and asks what colour you see each time. It works out the order from your two answers, then asks you to check it.
     - **Ports**: each output's first and last dot, and whether it is used. **Try** sends all four.
-  - **Controller**: rename it (the name the phone app shows), plus its address, firmware and clock.
+  - **Controller**: rename it (the name the phone app shows), plus the integration version and the controller's address, firmware and clock.
 
 With more than one controller, a picker appears in the header. On a phone, the menu button at the top left opens the sidebar.
 

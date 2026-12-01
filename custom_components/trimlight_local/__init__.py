@@ -13,10 +13,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from . import websocket
-from .const import DOMAIN, PANEL_URL_PATH, SUN_UPDATE_HOUR
+from .const import DATA_VERSION, DOMAIN, PANEL_URL_PATH, SUN_UPDATE_HOUR
 from .coordinator import TrimlightCoordinator, moved_notification_id, page_store, sun_notification_id
 from .holiday_rules import HolidayRules
 from .sun import SunRules
@@ -34,6 +35,7 @@ TrimlightConfigEntry = ConfigEntry[TrimlightCoordinator]
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Serve the Trimlight page and the data it reads, so installing the integration installs the page too."""
     websocket.async_register(hass)
+    hass.data[DATA_VERSION] = str((await async_get_integration(hass, DOMAIN)).version)
     await hass.http.async_register_static_paths([StaticPathConfig(UI_URL, str(UI_FILE), True)])
     if "frontend" in hass.config.components:
         # The file is served with long cache headers; a new version query makes browsers fetch an updated one.

@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from homeassistant.const import SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
 
-from .const import COMBINED_EFFECT_NAME, DOMAIN, MUSIC_EFFECTS, PATTERN_MODES, REPEATS
+from .const import COMBINED_EFFECT_NAME, DATA_VERSION, DOMAIN, MUSIC_EFFECTS, PATTERN_MODES, REPEATS
 from .control import HOLD_CHOICES
 from .music import DELAY_RANGE_MS
 from .coordinator import ALL_DAY, TrimlightCoordinator, writable_from
@@ -63,7 +63,7 @@ def ws_state(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
     if found is None or found.runtime_data.data is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, f"{msg['entity_id']} is not a Trimlight light that is set up and reachable")
         return
-    connection.send_result(msg["id"], describe(found.runtime_data, _entity_ids(hass, found)))
+    connection.send_result(msg["id"], {**describe(found.runtime_data, _entity_ids(hass, found)), "version": hass.data.get(DATA_VERSION)})
 
 
 @websocket_api.websocket_command(

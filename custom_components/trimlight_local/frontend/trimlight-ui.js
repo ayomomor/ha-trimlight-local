@@ -4,6 +4,7 @@
  */
 
 const DOMAIN = "trimlight_local";
+const PAGE_VERSION = "0.5.7";
 // The phone app's colour swatches, in its order. null is its "no colour" swatch, which leaves those dots unlit.
 const PALETTE = ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#7800ff", "#ff2600", "#ffffff", "#dc6414", "#ff0078", "#00ffff", "#000000", null];
 const NEW_PATTERN = { mode: "static", speed: 128, brightness: 255, colors: [{ color: "#ff0000", dots: 5 }] };
@@ -97,7 +98,7 @@ const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "Ju
 const WORD_COLOURS = { Red: "#ff2a2a", Green: "#22e05a", Blue: "#2f5bff", Yellow: "#ffd400", Cyan: "#14e0f0", Purple: "#9b3cff", White: "#f4f1ea" };
 const RAINBOW = ["#ff2a2a", "#ff8c00", "#ffd400", "#22e05a", "#14e0f0", "#2f5bff", "#9b3cff"];
 const MOTIONS = ["Snake", "Wave", "Rebound", "Twinkle", "Pulse", "Comet", "Meteor", "Stack", "Strobe", "Breath", "Fire", "Segment"];
-const PAGE_TABS = [["patterns", "Patterns"], ["effects", "Effects"], ["music", "Music"], ["schedules", "Schedules"], ["daily", "Daily"], ["combined", "Combined effect"], ["settings", "Settings"]];
+const PAGE_TABS = [["schedules", "Schedules"], ["patterns", "Patterns"], ["effects", "Effects"], ["combined", "Combined effect"], ["music", "Music"], ["daily", "Daily"], ["settings", "Settings"]];
 const REPEAT_CHIPS = [["today_only", "Today only"], ["every_day", "Every day"], ["weekdays", "Weekdays"], ["weekend", "Weekend"]];
 const SCHEDULE_PAUSE = "the controller takes about 15 seconds to confirm a schedule change";
 const SYNC_HINT_DELAY_MS = 500;
@@ -629,7 +630,7 @@ class TrimlightPanel extends HTMLElement {
     super();
     const today = new Date();
     this._s = {
-      tab: "patterns", source: null, draft: null, selected: 0, live: null, chooser: null, picked: null,
+      tab: "schedules", source: null, draft: null, selected: 0, live: null, chooser: null, picked: null,
       fxQuery: "", fxMotion: "All", fxColour: "All", fx: null, fxSpeed: 100, fxLength: 30, fxReverse: false, fxBright: 255, fxName: "",
       music: null, musicColour: "#ff0000", musicLength: 70, musicSens: 13, musicSource: null,
       view: "year", month: new Date(today.getFullYear(), today.getMonth(), 1), drawer: null,
@@ -766,7 +767,7 @@ class TrimlightPanel extends HTMLElement {
     const first = !this._data;
     this._data = data;
     if (data.control && data.control.by === "schedule") this._tookOver = false;
-    if (first) this._pickWhatIsOn();
+    if (first) this._pickWhatIsOn(true);
     const s = this._s;
     if (first) {
       if (data.music) {
@@ -828,11 +829,18 @@ class TrimlightPanel extends HTMLElement {
     this._renderNow();
     this._tabsEl.innerHTML = PAGE_TABS.map(([key, label]) => `<button class="tab" role="tab" type="button" data-act="tab" data-key="${key}" aria-selected="${this._s.tab === key}">${label}</button>`).join("");
     const views = { patterns: this._patterns, effects: this._effects, music: this._music, schedules: this._schedules, daily: this._daily, combined: this._combinedView, settings: this._settings };
-    this._content.innerHTML = views[this._s.tab].call(this);
+    this._content.innerHTML = this._reloadNote() + views[this._s.tab].call(this);
     const drawer = this.shadowRoot.querySelector(".drawer");
     if (drawer) drawer.remove();
     if (this._s.tab === "schedules" && this._s.drawer) this._pageEl.insertAdjacentHTML("beforeend", this._drawerView());
     this._mountHaControls();
+  }
+
+  _reloadNote() {
+    const version = this._data.version;
+    return version && version !== PAGE_VERSION
+      ? `<div class="warn-box"><b>Version ${esc(version)} is installed.</b><span>This page is still version ${PAGE_VERSION}. Reload it to use the new version.</span><button class="btn tonal" type="button" data-act="reload-page">Reload</button></div>`
+      : "";
   }
 
   _renderControllers() {
@@ -1052,19 +1060,19 @@ class TrimlightPanel extends HTMLElement {
     }));
   }
 
-  _pickWhatIsOn() {
+  _pickWhatIsOn(opening = false) {
     const s = this._s;
     const data = this._data;
     if (!data || !this._isOn() || !data.current) return;
     const current = data.current;
     if (current.kind === "builtin" && data.builtins.indexOf(current.effect) >= 0) {
       Object.assign(s, { fx: data.builtins.indexOf(current.effect), picked: "effect", live: "effect" });
-      if (s.tab === "patterns") s.tab = "effects";
+      if (opening || s.tab === "patterns") s.tab = "effects";
     } else if (current.kind === "pattern") {
       const saved = this._savedMatch(current);
       this._openPattern(saved ? saved.id : "current");
       Object.assign(s, { picked: "pattern", live: "pattern" });
-      if (s.tab === "effects") s.tab = "patterns";
+      if (opening || s.tab === "effects") s.tab = "patterns";
     }
   }
 
@@ -1635,11 +1643,11 @@ class TrimlightPanel extends HTMLElement {
     return `<aside class="drawer" aria-label="Schedule">
       <div class="row"><h2>${dr.waiting ? "Waiting schedule" : dr.id === null ? "New schedule" : `Schedule ${dr.id}`}</h2><span class="grow"></span><button class="btn ghost" type="button" data-act="close-drawer" aria-label="Close">${icon("close")}</button></div>
       ${dr.waiting && existing ? `<div class="warn-box">${icon("clock")}<span>${esc(this._waitingText(existing))}. Home Assistant holds it off the controller until then, because the controller repeats a schedule's dates every year and would light it on the wrong night.</span></div>` : ""}
-      <label class="field"><span class="label">Effect</span><select class="select" data-in="drawer-effect">${names.map((n) => `<option ${n === dr.effect ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
       ${data.holidays && data.holidays.length ? `<div class="field"><span class="label">Dates</span><div class="seg" role="group" aria-label="Dates">${[["fixed", "Same every year"], ["holiday", "Follow a holiday"]].map(([k, l]) => `<button type="button" data-act="date-mode" data-key="${k}" aria-pressed="${dr.dateMode === k}">${l}</button>`).join("")}</div></div>` : ""}
       ${dr.dateMode === "holiday" ? this._holidayFields() : this._haControls ? this._dateFields() : `<div class="dates"><label class="field"><span class="label">From</span><span class="row">${monthSel("start")}<input class="input mono" style="width:64px" type="number" min="1" max="31" value="${dr.start[1]}" data-in="drawer-day" data-key="start"></span></label>
         <label class="field"><span class="label">To</span><span class="row">${monthSel("end")}<input class="input mono" style="width:64px" type="number" min="1" max="31" value="${dr.end[1]}" data-in="drawer-day" data-key="end"></span></label></div>`}
       ${dr.dateMode === "holiday" ? "" : `<div class="date-clash">${this._dateClashNote()}</div>`}
+      <label class="field"><span class="label">Effect</span><select class="select" data-in="drawer-effect">${names.map((n) => `<option ${n === dr.effect ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
       ${existing && existing.sun_stopped ? this._sunStopped(existing.sun_stopped) : ""}
       <div class="row"><span class="label">All day</span><span class="grow"></span><button class="switch" type="button" role="switch" data-act="all-day" aria-checked="${dr.allDay}" aria-label="All day"></button></div>
       ${dr.allDay ? "" : `${this._timeSet("On", dr.on, "on")}${this._timeSet("Off", dr.off, "off")}
@@ -1786,7 +1794,7 @@ class TrimlightPanel extends HTMLElement {
         allDay: !!x.all_day, dateMode: h ? "holiday" : "fixed", holiday: h ? h.key : this._nextHoliday(), from: h ? h.start_offset : 0, to: h ? h.end_offset : 0 };
     } else {
       const start = day || [12, 1];
-      this._s.drawer = { id: null, effect: names[0], start: [...start], end: day ? [...start] : [12, 31], on: { mode: "sunset", offset: 0, clock: "17:00" }, off: { mode: "time", offset: 0, clock: "23:00" },
+      this._s.drawer = { id: null, effect: names[0], start: [...start], end: day ? [...start] : [12, 31], on: { mode: "sunset", offset: 0, clock: "17:00" }, off: { mode: "time", offset: 0, clock: "00:00" },
         allDay: false, dateMode: "fixed", holiday: this._nextHoliday(), from: 0, to: 0 };
     }
   }
@@ -1870,7 +1878,7 @@ class TrimlightPanel extends HTMLElement {
           <div class="field" style="margin-bottom:16px"><span class="label">Name</span>
             <div class="row"><input class="input" style="flex:1" data-in="ctl-name" maxlength="25" value="${esc(name)}" aria-label="Controller name"><button class="btn" type="button" data-act="rename-controller" ${this._nameChanged() ? "" : "disabled"}>${icon("pencil")}Rename</button></div>
             <p class="note">The name the phone app shows: up to 25 letters, digits, spaces, - and _.</p></div>
-          <dl class="facts">${fact("Address", device.host)}${fact("Firmware", device.firmware)}${fact("MCU firmware", device.mcu_version)}${fact("Controller clock", device.clock ? device.clock.replace("T", " ") : null)}${fact("Clock sync", device.time_sync === "auto" ? "Automatic: Home Assistant sets it on every update" : device.time_sync === "manual" ? "Manual" : null)}</dl></div>
+          <dl class="facts">${fact("Integration version", this._data.version)}${fact("Address", device.host)}${fact("Firmware", device.firmware)}${fact("MCU firmware", device.mcu_version)}${fact("Controller clock", device.clock ? device.clock.replace("T", " ") : null)}${fact("Clock sync", device.time_sync === "auto" ? "Automatic: Home Assistant sets it on every update" : device.time_sync === "manual" ? "Manual" : null)}</dl></div>
         <div class="card"><h2>Changes from the phone app and automations</h2><p class="sub">Your schedules normally run the lights. On this page you choose how long each change lasts. A change made in the Trimlight phone app or by an automation can't ask, so it lasts this long. Then your schedule takes over again.</p>
           <div class="seg" role="group" aria-label="Changes last">${(this._data.control.hold_choices || []).map((m) => `<button type="button" data-act="hold" data-key="${m ?? "keep"}" aria-pressed="${this._data.control.hold_minutes === m}">${holdLabel(m)}</button>`).join("")}</div></div>
       </div>`;
@@ -2055,6 +2063,7 @@ class TrimlightPanel extends HTMLElement {
         return;
       }
       case "help": this._help(); return;
+      case "reload-page": location.reload(); return;
       case "leave-stay": this._helpOpen = false; this._chooserEl.innerHTML = ""; return;
       case "leave-on": this._leave(); return;
       case "leave-resume": {

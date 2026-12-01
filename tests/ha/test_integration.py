@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import date, datetime, time, timedelta
 from functools import partial
 from pathlib import Path
@@ -520,6 +521,8 @@ async def test_page_data_and_file(hass: HomeAssistant, controller, hass_ws_clien
     await ws.send_json({"id": 1, "type": f"{DOMAIN}/state", "entity_id": LIGHT})
     result = (await ws.receive_json())["result"]
     assert result["entities"] == {"light": LIGHT, "mode": MODE, "calendar": CALENDAR}
+    manifest = json.loads((Path(__file__).parents[2] / "custom_components" / DOMAIN / "manifest.json").read_text(encoding="utf-8"))
+    assert result["version"] == manifest["version"]
     assert (result["switch_state"], result["combined_name"], result["repeats"]) == ("manual", "Combined effect", ["today_only", "every_day", "weekdays", "weekend"])
     assert result["calendar"][5] == {"id": 6, "effect": "CHRISTMAS", "start": [12, 1], "end": [12, 27], "on": "16:22", "off": "07:06", "on_sun": None, "off_sun": None, "sun_stopped": None, "all_day": False, "holiday": None}
     assert result["calendar"][3]["effect"] == "Combined effect"
@@ -1015,11 +1018,11 @@ async def refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
 async def test_light_is_on_only_while_lit(hass: HomeAssistant, controller) -> None:
     use_fixture(controller, "sync_reply.hex")
     controller.switch_state = 2
-    with patch(NOW, return_value=local(2026, 11, 25, 18, 0)):
+    with patch(NOW, return_value=local(2037, 11, 25, 18, 0)):
         entry = await setup_entry(hass)
         state = hass.states.get(LIGHT)
         assert (state.state, state.attributes["controlled_by"], state.attributes[ATTR_EFFECT]) == (STATE_ON, "schedule", "Simple")
-    with patch(NOW, return_value=local(2026, 11, 25, 12, 0)):
+    with patch(NOW, return_value=local(2037, 11, 25, 12, 0)):
         await refresh(hass, entry)
         assert hass.states.get(LIGHT).state == STATE_OFF
         await hass.services.async_call(LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: LIGHT}, blocking=True)
@@ -1033,7 +1036,7 @@ async def test_light_is_on_only_while_lit(hass: HomeAssistant, controller) -> No
 async def test_during_a_schedule_the_schedules_pattern_is_what_is_shown(hass: HomeAssistant, controller) -> None:
     use_fixture(controller, "sync_reply.hex")
     controller.switch_state = 2
-    with patch(NOW, return_value=local(2026, 11, 25, 18, 0)):
+    with patch(NOW, return_value=local(2037, 11, 25, 18, 0)):
         entry = await setup_entry(hass)
         coordinator = entry.runtime_data
         simple = coordinator.saved_effects()["Simple"]
@@ -1067,10 +1070,10 @@ async def test_a_change_lasts_an_hour_then_the_schedules_take_over(hass: HomeAss
     state = hass.states.get(LIGHT)
     assert (state.attributes["controlled_by"], state.attributes["back_to_schedule_at"]) == ("schedule", None)
 
-    with patch(NOW, return_value=local(2026, 11, 25, 15, 30)):
+    with patch(NOW, return_value=local(2037, 11, 25, 15, 30)):
         await hass.services.async_call(LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: LIGHT, ATTR_EFFECT: "Rainbow Wave"}, blocking=True)
         await settle(hass)
-    assert hass.states.get(LIGHT).attributes["back_to_schedule_at"] == local(2026, 11, 25, 16, 30).isoformat()
+    assert hass.states.get(LIGHT).attributes["back_to_schedule_at"] == local(2037, 11, 25, 16, 30).isoformat()
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -1142,8 +1145,8 @@ async def test_hold_length(hass: HomeAssistant, controller, hass_ws_client) -> N
 async def test_the_page_sets_how_long_a_change_lasts(hass: HomeAssistant, controller, hass_ws_client) -> None:
     use_fixture(controller, "sync_reply.hex")
     controller.switch_state = 2
-    moment = local(2026, 11, 25, 15, 0)
-    switch = local(2026, 11, 25, 16, 27)
+    moment = local(2037, 11, 25, 15, 0)
+    switch = local(2037, 11, 25, 16, 27)
     with patch(NOW, return_value=moment):
         entry = await setup_entry(hass)
         coordinator = entry.runtime_data
@@ -1160,11 +1163,11 @@ async def test_the_page_sets_how_long_a_change_lasts(hass: HomeAssistant, contro
         await settle(hass)
         assert coordinator.hold.until == moment + timedelta(hours=1)
         ends = []
-        for msg_id, fields in enumerate(({"length": 30}, {"length": 120}, {"length": "schedule"}, {"length": "forever"}, {"until": local(2026, 11, 25, 15, 45).isoformat()}), start=2):
+        for msg_id, fields in enumerate(({"length": 30}, {"length": 120}, {"length": "schedule"}, {"length": "forever"}, {"until": local(2037, 11, 25, 15, 45).isoformat()}), start=2):
             assert (await hold(msg_id, **fields))["success"]
             ends.append(coordinator.hold.until)
-        assert ends == [moment + timedelta(minutes=30), moment + timedelta(minutes=120), switch, None, local(2026, 11, 25, 15, 45)]
-        assert hass.states.get(LIGHT).attributes["back_to_schedule_at"] == local(2026, 11, 25, 15, 45).isoformat()
+        assert ends == [moment + timedelta(minutes=30), moment + timedelta(minutes=120), switch, None, local(2037, 11, 25, 15, 45)]
+        assert hass.states.get(LIGHT).attributes["back_to_schedule_at"] == local(2037, 11, 25, 15, 45).isoformat()
         assert not (await hold(7))["success"]
         assert not (await hold(8, length=45))["success"]
         await call(hass, "resume_schedule", {})

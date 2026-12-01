@@ -5,6 +5,7 @@ const MODES = ["static", "chase_forward", "chase_backward", "chase_middle_to_out
 const BUILTINS = ["Rainbow Gradual Chase", "Rainbow Comet", "Rainbow Segment", "Rainbow Wave", "Rainbow Meteor", "Rainbow Gradual", "Rainbow Jump", "Rainbow Twinkle", "Rainbow Fade In Out", "Rainbow Rebound", "Red Stacking", "Green Stacking", "Blue Stacking", "Yellow Stacking", "Cyan Stacking", "Purple Stacking", "White Stacking", "Full Color Stack", "Red to Green Stack", "Green to Blue Stack", "Blue to Yellow Stack", "Yellow to Cyan Stack", "Cyan to Purple Stack", "Purple to White Stack", "Red Comet", "Green Comet", "Blue Comet", "Yellow Comet", "Cyan Comet", "Purple Comet", "White Comet", "Red Meteor", "Green Meteor", "Blue Meteor", "Yellow Meteor", "Cyan Meteor", "Purple Meteor", "White Meteor", "Red Wave", "Green Wave", "Blue Wave", "Yellow Wave", "Cyan Wave", "Purple Wave", "White Wave", "Red Green Wave", "Red Blue Wave", "Red Yellow Wave", "Red Cyan Wave", "Red Purple Wave", "Red White Wave", "Green Blue Wave", "Green Yellow Wave", "Green Cyan Wave", "Green Purple Wave", "Green White Wave", "Blue Yellow Wave", "Blue Cyan Wave", "Blue Purple Wave", "Blue White Wave", "Yellow Cyan Wave", "Yellow Purple Wave", "Yellow White Wave", "Cyan Purple Wave", "Cyan White Wave", "Purple White Wave", "Red Dot Pulse", "Green Dot Pulse", "Blue Dot Pulse", "Yellow Dot Pulse", "Cyan Dot Pulse", "Purple Dot Pulse", "White Dot Pulse", "Red Green Blank Pulse", "Green Blue Blank Pulse", "Blue Yellow Blank Pulse", "Yellow Cyan Blank Pulse", "Cyan Purple Blank Pulse", "Purple White Blank Pulse", "Red with Purple Pulse", "Green with Cyan Pulse", "Blue with Yellow Pulse", "Yellow with Blue Pulse", "Cyan with Green Pulse", "Purple with Purple Pulse", "Red Comet Rebound", "Green Comet Rebound", "Blue Comet Rebound", "Yellow Comet Rebound", "Cyan Comet Rebound", "Purple Comet Rebound", "White Comet Rebound", "Red Dot Rebound", "Green Dot Rebound", "Blue Dot Rebound", "Yellow Dot Rebound", "Cyan Dot Rebound", "Purple Dot Rebound", "White Dot Rebound", "Red Segment Rebound", "Green Segment Rebound", "Blue Segment Rebound", "Yellow Segment Rebound", "Cyan Segment Rebound", "Purple Segment Rebound", "White Segment Rebound", "Red Green Gradual Snake", "Red Blue Gradual Snake", "Red Yellow Gradual Snake", "Red Cyan Gradual Snake", "Red Purple Gradual Snake", "Red White Gradual Snake", "Green Blue Gradual Snake", "Green Yellow Gradual Snake", "Green Cyan Gradual Snake", "Green Purple Gradual Snake", "Green White Gradual Snake", "Blue Yellow Gradual Snake", "Blue Cyan Gradual Snake", "Blue Purple Gradual Snake", "Blue White Gradual Snake", "Yellow Cyan Gradual Snake", "Yellow Purple Gradual Snake", "Yellow White Gradual Snake", "Cyan Purple Gradual Snake", "Cyan White Gradual Snake", "Purple White Gradual Snake", "Red White Blank Snake", "Green White Blank Snake", "Blue White Blank Snake", "Yellow White Blank Snake", "Cyan White Blank Snake", "Purple White Blank Snake", "Green Yellow White Snake", "Red Green White Snake", "Red Yellow Snake", "Red White Snake", "Green White Snake", "Red Twinkle", "Green Twinkle", "Blue Twinkle", "Yellow Twinkle", "Cyan Twinkle", "Purple Twinkle", "White Twinkle", "Red Background Twinkle", "Green Background Twinkle", "Blue Background Twinkle", "Yellow Background Twinkle", "Cyan Background Twinkle", "Purple Background Twinkle", "Red White Background Twinkle", "Green White Background Twinkle", "Blue White Background Twinkle", "Yellow White Background Twinkle", "Cyan White Background Twinkle", "Purple White Background Twinkle", "White White Background Twinkle", "Red Breath", "Green Breath", "Blue Breath", "Yellow Breath", "Cyan Breath", "Purple Breath", "White Breath", "Red Yellow Fire", "Red Purple Fire", "Green Yellow Fire", "Green Cyan Fire", "Blue Purple Fire", "Blue Cyan Fire", "Red Strobe", "Green Strobe", "Blue Strobe", "Yellow Strobe", "Cyan Strobe", "Purple Strobe", "White Strobe", "Red Blue White Strobe", "Full Color Strobe"];
 const inHours = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
 const STATE = {
+  version: PAGE_VERSION,
   entities: { light: "light.porch", mode: "select.porch_mode", calendar: "calendar.porch_schedules" },
   switch_state: "off",
   control: { lit: false, by: "schedule", until: null, window: null, windows: [{ start: inHours(3), end: inHours(7), effect: "CHRISTMAS", kind: "calendar" }],
@@ -206,7 +207,8 @@ async function testPage() {
   const tab = async (key) => { act("tab", key).click(); await tick(); };
   const last = () => calls.at(-1);
 
-  check("page: seven tabs", $$(".tab").map((t) => t.textContent).join() === "Patterns,Effects,Music,Schedules,Daily,Combined effect,Settings", $$(".tab").map((t) => t.textContent).join());
+  check("page: seven tabs, Schedules first", $$(".tab").map((t) => t.textContent).join() === "Schedules,Patterns,Effects,Combined effect,Music,Daily,Settings", $$(".tab").map((t) => t.textContent).join());
+  check("page: opens on Schedules while the lights are on schedule", $('[data-act="tab"][aria-selected="true"]').dataset.key === "schedules" && $$(".mini").length === 12);
   const withLight = (state, stamp) => ({ ...hass, states: { ...hass.states, "light.porch": { ...hass.states["light.porch"], state, last_updated: stamp } } });
   check("page: the top says the lights are on schedule, and what comes next",
     $(".now .status").textContent.trim() === "On schedule" && $(".now b").textContent === "Lights off" && /^Next on (today|tomorrow) at .*CHRISTMAS/.test($(".now small").textContent), $(".now").textContent);
@@ -216,6 +218,7 @@ async function testPage() {
   check("page: no walkthrough for someone who has seen it", !$(".tour"));
 
   // Patterns
+  await tab("patterns");
   check("patterns: nothing is picked when the page opens", $$('[data-act="open"]').map((b) => b.dataset.key).join() === "new,6,7,9" && !$('.rail [aria-current="true"]') && $(".editor h2").textContent === "Nothing picked yet",
     $(".editor h2") ? $(".editor h2").textContent : "");
   check("patterns: no play buttons, and no Try on the lights", !act("show-saved") && !act("play-draft") && !$('[data-in="try"]'));
@@ -376,6 +379,14 @@ async function testPage() {
   await tick();
   check("page: coming back while On picks what is still on", $('[data-act="tab"][aria-selected="true"]').dataset.key === "patterns" && act("open", 6).getAttribute("aria-current") === "true",
     $('[data-act="tab"][aria-selected="true"]').dataset.key);
+  const openedWhileOn = makePage();
+  openedWhileOn.hass = withLight("on", "opened-while-on");
+  await tick();
+  await tick();
+  check("page: opening the page while On starts on the pattern that is showing",
+    inside(openedWhileOn).$('[data-act="tab"][aria-selected="true"]').dataset.key === "patterns" && inside(openedWhileOn).$('[data-act="open"][data-key="6"]').getAttribute("aria-current") === "true",
+    inside(openedWhileOn).$('[data-act="tab"][aria-selected="true"]').dataset.key);
+  openedWhileOn.remove();
   act("mode-schedule").click();
   await tick();
   await tab("effects");
@@ -454,6 +465,10 @@ async function testPage() {
   drawer = $(".drawer");
   check("schedules: a free day starts a new schedule there", drawer.querySelector("h2").textContent === "New schedule" && $('[data-in="drawer-month"][data-key="start"]').value === "3" && $('[data-in="drawer-day"][data-key="start"]').value === "15");
   check("schedules: the editor has no note about built-in effects", !drawer.textContent.includes("Built-in effects"));
+  const labels = [...drawer.querySelectorAll(".label")].map((l) => l.textContent);
+  check("schedules: the editor asks for the dates before the effect", labels.indexOf("Dates") >= 0 && labels.indexOf("Dates") < labels.indexOf("Effect"), labels.join("|"));
+  const offClock = $('[data-in="clock"][data-key="off"]');
+  check("schedules: a new schedule ends at midnight", !!offClock && offClock.value === "00:00", offClock ? offClock.value : "no off time");
   check("schedules: free dates show no clash", $(".drawer .date-clash").textContent === "" && !act("save-schedule").disabled);
   await choose($('[data-in="drawer-month"][data-key="end"]'), "12");
   await type($('[data-in="drawer-day"][data-key="end"]'), "5");
@@ -477,7 +492,7 @@ async function testPage() {
   check("schedules: once the controller confirms, the Saving mark goes", !$(".list button.saving"));
   act("view", "year").click();
   await tick();
-  check("schedules: the new schedule starts at sunset", JSON.stringify(last().data) === JSON.stringify({ effect: "CANADA DAY", start_date: "2000-03-15", end_date: "2000-03-15", on_sun: "sunset", on_offset: 0, off_time: "23:00" }), JSON.stringify(last()));
+  check("schedules: the new schedule starts at sunset and ends at midnight", JSON.stringify(last().data) === JSON.stringify({ effect: "CANADA DAY", start_date: "2000-03-15", end_date: "2000-03-15", on_sun: "sunset", on_offset: 0, off_time: "00:00" }), JSON.stringify(last()));
   act("view", "month").click();
   await tick();
   check("schedules: the month view has a week grid", $$(".month .week").length >= 4);
@@ -556,7 +571,7 @@ async function testPage() {
   act("save-schedule").click();
   await tick();
   check("holidays: a new holiday schedule sends no dates",
-    JSON.stringify(last().data) === JSON.stringify({ effect: "CANADA DAY", holiday: "easter", holiday_start_offset: 0, holiday_end_offset: 0, on_sun: "sunset", on_offset: 0, off_time: "23:00" }), JSON.stringify(last().data));
+    JSON.stringify(last().data) === JSON.stringify({ effect: "CANADA DAY", holiday: "easter", holiday_start_offset: 0, holiday_end_offset: 0, on_sun: "sunset", on_offset: 0, off_time: "00:00" }), JSON.stringify(last().data));
   act("view", "month").click();
   await tick();
   const thisMonth = new Date();
@@ -618,6 +633,18 @@ async function testPage() {
 
   // Settings
   await tab("settings");
+  const facts = () => Object.fromEntries($$(".facts dt").map((dt) => [dt.textContent, dt.nextElementSibling.textContent]));
+  check("settings: shows the integration version", facts()["Integration version"] === PAGE_VERSION && !act("reload-page"), JSON.stringify(facts()));
+  STATE.version = "9.9.9";
+  page.hass = withLight("off", "newer-version");
+  await tick();
+  await tick();
+  const newer = $$(".warn-box").find((b) => b.textContent.includes("Version 9.9.9 is installed."));
+  check("settings: a page older than the installed version says to reload it", !!newer && newer.textContent.includes(`This page is still version ${PAGE_VERSION}.`) && !!act("reload-page"), newer ? newer.textContent : "none");
+  STATE.version = PAGE_VERSION;
+  page.hass = withLight("off", "same-version");
+  await tick();
+  await tick();
   const pressed = (name) => $$(`[data-act="${name}"]`).filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent.trim()).join();
   const lastWs = () => wsCalls.at(-1);
   const sent = (n) => JSON.stringify(wsCalls.slice(-n).map(({ type, entity_id, ...rest }) => [type.split("/")[1], rest]));
