@@ -1186,13 +1186,14 @@ async def test_removing_the_integration_deletes_what_it_kept(hass: HomeAssistant
     coordinator.sun.stopped["calendar:9"] = {"event": "sunset", "date": "2027-03-20"}
     await coordinator.sun.async_save()
     await coordinator.holidays.async_save()
-    kept = [f"{DOMAIN}.{entry.entry_id}.{name}" for name in ("page", "sun", "holidays")]
+    await settle(hass)
+    kept = [f"{DOMAIN}.{entry.entry_id}.{name}" for name in ("page", "sun", "holidays", "backup")]
     assert all(key in hass_storage for key in kept)
     with patch("custom_components.trimlight_local.persistent_notification.async_dismiss") as dismiss:
         await hass.config_entries.async_remove(entry.entry_id)
         await hass.async_block_till_done()
     assert not any(key in hass_storage for key in kept)
-    assert {c.args[1] for c in dismiss.call_args_list} == {f"{DOMAIN}_sun_{entry.entry_id}_calendar_9", f"{DOMAIN}_moved_{entry.entry_id}"}
+    assert {c.args[1] for c in dismiss.call_args_list} == {f"{DOMAIN}_sun_{entry.entry_id}_calendar_9", f"{DOMAIN}_moved_{entry.entry_id}", f"{DOMAIN}_contents_{entry.entry_id}"}
 
 
 async def test_controller_found_at_a_new_address(hass: HomeAssistant, controller) -> None:
@@ -1321,3 +1322,203 @@ async def test_music_from_spotify_is_not_followed(hass: HomeAssistant, controlle
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+def fixture_state(name: str):
+    from custom_components.trimlight_local.trimlight import SyncState
+
+    return SyncState.from_data(bytes.fromhex((Path(__file__).parents[1] / "fixtures" / name).read_text().strip()))
+
+
+async def test_a_replacement_controller_gets_the_last_ones_setup_copied_on(hass: HomeAssistant, controller, hass_ws_client) -> None:
+    from fake_controller import FakeController
+
+    pytest_socket.socket_allow_hosts(["127.0.0.1", "127.0.0.2"])
+    use_fixture(controller, "sync_reply.hex")
+    entry = await setup_entry(hass)
+    old = fixture_state("sync_reply.hex")
+    coordinator = entry.runtime_data
+    assert len(coordinator.saved_copy["controller"]["effects"]) == 17 and len(coordinator.saved_copy["controller"]["calendar"]) == 11
+    coordinator.holidays.calendar[10] = HolidayRule("thanksgiving", -2, 4)
+    await coordinator.holidays.async_save()
+
+    replacement = FakeController()
+    use_fixture(replacement, "sync_reply_factory.hex")
+    await replacement.start(8586, "127.0.0.2")
+    try:
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": entry.entry_id})
+        assert result["type"] is FlowResultType.FORM and result["step_id"] == "reconfigure"
+        with patch("custom_components.trimlight_local.config_flow.discover", return_value=[]):
+            result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_HOST: "127.0.0.2"})
+        assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "reconfigure_successful")
+        await wait_for(lambda: entry.state is config_entries.ConfigEntryState.LOADED and entry.runtime_data.contents is not None, 15)
+        assert (entry.data[CONF_HOST], entry.unique_id, entry.data["check_contents"]) == ("127.0.0.2", "127.0.0.1", True)
+        assert hass.states.get(LIGHT) is not None and len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)) == 1
+        coordinator = entry.runtime_data
+        contents = coordinator.contents
+        assert contents is not None and contents["saved"] is not None
+        missing = next(d for d in contents["differences"] if d["what"] == "Saved patterns and effects not on this controller")["items"]
+        assert missing == ["Simple", "My Christmas", "Christmas Fireworks", "Nigeria", "Diwali", "Post Christmas", "Juneteenth", "HA Color"]
+        assert any(d["what"] == "Schedules not on this controller, or different here" and len(d["items"]) == 11 for d in contents["differences"])
+        assert coordinator.holidays.calendar[10].holiday == "thanksgiving"
+        assert "trimlight_local_contents_" + entry.entry_id in hass.data["persistent_notification"]
+
+        ws = await hass_ws_client(hass)
+        await ws.send_json({"id": 1, "type": f"{DOMAIN}/state", "entity_id": LIGHT})
+        assert (await ws.receive_json())["result"]["contents"] == contents
+        await ws.send_json({"id": 2, "type": f"{DOMAIN}/contents", "entity_id": LIGHT, "action": "copy"})
+        assert (await ws.receive_json())["success"]
+        await wait_for(lambda: coordinator.copying is None and "check_contents" not in entry.data, 30)
+        await hass.async_block_till_done()
+        now_on = replacement.state()
+        assert coordinator.copy_error is None
+        assert {e.name: (e.category, e.mode, e.speed, e.brightness, e.segments) for e in now_on.library} == {e.name: (e.category, e.mode, e.speed, e.brightness, e.segments) for e in old.library}
+        ids = {e.name: e.id for e in now_on.library}
+        old_names = {e.id: e.name for e in old.library}
+        assert sorted((s.id, old_names.get(s.effect_id, s.effect_id), s.start, s.end, s.on_time, s.off_time) for s in old.calendar) == sorted(
+            (s.id, {v: k for k, v in ids.items()}.get(s.effect_id, s.effect_id), s.start, s.end, s.on_time, s.off_time) for s in now_on.calendar
+        )
+        assert now_on.combined.effect_ids == (ids["Christmas Fireworks"],) and now_on.ports == old.ports
+        assert coordinator.contents is None and "trimlight_local_contents_" + entry.entry_id not in hass.data["persistent_notification"]
+        assert coordinator.holidays.calendar[10].holiday == "thanksgiving"
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        await replacement.stop()
+
+
+async def test_keeping_a_replacement_controller_as_it_is(hass: HomeAssistant, controller, hass_ws_client) -> None:
+    from fake_controller import FakeController
+
+    pytest_socket.socket_allow_hosts(["127.0.0.1", "127.0.0.2"])
+    use_fixture(controller, "sync_reply.hex")
+    entry = await setup_entry(hass)
+    replacement = FakeController()
+    use_fixture(replacement, "sync_reply_factory.hex")
+    await replacement.start(8586, "127.0.0.2")
+    try:
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": entry.entry_id})
+        with patch("custom_components.trimlight_local.config_flow.discover", return_value=[]):
+            await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_HOST: "127.0.0.2"})
+        await wait_for(lambda: entry.state is config_entries.ConfigEntryState.LOADED and entry.runtime_data.contents is not None, 15)
+        coordinator = entry.runtime_data
+        assert coordinator.contents is not None
+        ws = await hass_ws_client(hass)
+        await ws.send_json({"id": 1, "type": f"{DOMAIN}/contents", "entity_id": LIGHT, "action": "keep"})
+        assert (await ws.receive_json())["success"]
+        assert coordinator.contents is None and "check_contents" not in entry.data
+        assert [e["name"] for e in coordinator.saved_copy["controller"]["effects"]] == [e.name for e in fixture_state("sync_reply_factory.hex").library]
+        assert replacement.state().calendar == ()
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        await replacement.stop()
+
+
+async def test_backup_files_download_and_copy_onto_a_controller(hass: HomeAssistant, controller, hass_ws_client) -> None:
+    use_fixture(controller, "sync_reply.hex")
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data
+    coordinator.sun.calendar[6] = coordinator.sun.calendar.get(6) or __import__("custom_components.trimlight_local.sun", fromlist=["SunRule"]).SunRule(SunTime("sunset", -15), None, None)
+    await coordinator.sun.async_save()
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": f"{DOMAIN}/state", "entity_id": LIGHT})
+    page = (await ws.receive_json())["result"]
+    await ws.send_json({"id": 2, "type": f"{DOMAIN}/backup", "entity_id": LIGHT})
+    backup = (await ws.receive_json())["result"]
+    assert (backup["format"], backup["version"], len(backup["controller"]["effects"]), len(backup["controller"]["calendar"])) == ("trimlight_local backup", 1, 17, 11)
+    assert backup["settings"]["sun"]["calendar"]["6"]["on"] == {"event": "sunset", "offset": -15}
+
+    use_fixture(controller, "sync_reply_factory.hex")
+    await refresh(hass, entry)
+    await ws.send_json({"id": 3, "type": f"{DOMAIN}/restore", "entity_id": LIGHT, "backup": page, "preview": True})
+    preview = (await ws.receive_json())["result"]
+    assert preview["settings"] and any(d["what"] == "Saved patterns and effects not on this controller" for d in preview["differences"])
+    await ws.send_json({"id": 4, "type": f"{DOMAIN}/restore", "entity_id": LIGHT, "backup": page})
+    assert (await ws.receive_json())["success"]
+    await wait_for(lambda: coordinator.copying is None and len(controller.state().calendar) == 11, 30)
+    await settle(hass)
+    assert coordinator.copy_error is None
+    assert sorted(e.name for e in controller.state().library) == sorted(e.name for e in fixture_state("sync_reply.hex").library)
+    assert coordinator.sun.calendar[6].on == SunTime("sunset", -15)
+    await ws.send_json({"id": 5, "type": f"{DOMAIN}/restore", "entity_id": LIGHT, "backup": backup, "preview": True})
+    assert (await ws.receive_json())["result"]["differences"] == []
+
+    await ws.send_json({"id": 6, "type": f"{DOMAIN}/restore", "entity_id": LIGHT, "backup": {"hello": 1}, "preview": True})
+    assert (await ws.receive_json())["error"]["message"] == "This file isn't a Trimlight backup"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_replacement_at_the_same_address_is_noticed(hass: HomeAssistant, controller) -> None:
+    use_fixture(controller, "sync_reply.hex")
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data
+    await settle(hass)
+    assert coordinator.saved_copy["identity"]["mcu"] == fixture_state("sync_reply.hex").mcu_version
+    coordinator.holidays.calendar[10] = HolidayRule("thanksgiving", -2, 4)
+    await coordinator.holidays.async_save()
+
+    use_fixture(controller, "sync_reply_factory.hex")
+    await refresh(hass, entry)
+    await settle(hass)
+    assert entry.data["check_contents"] is True
+    assert coordinator.contents is not None and any(d["what"] == "Saved patterns and effects not on this controller" for d in coordinator.contents["differences"])
+    assert len(coordinator.saved_copy["controller"]["effects"]) == 17
+    assert coordinator.holidays.calendar[10].holiday == "thanksgiving"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_controller_that_cant_be_reached_says_how_to_change_its_address(hass: HomeAssistant, hass_ws_client, hass_client) -> None:
+    from fake_controller import FakeController
+    from homeassistant.helpers import issue_registry as ir
+    from homeassistant.setup import async_setup_component
+
+    pytest_socket.socket_allow_hosts(["127.0.0.1", "127.0.0.2", "127.0.0.3"])
+    entry = MockConfigEntry(domain=DOMAIN, title="Porch", unique_id="127.0.0.1", data={CONF_HOST: "127.0.0.1"})
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+    dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, "127.0.0.1")})
+    from homeassistant.helpers import entity_registry as er
+
+    er.async_get(hass).async_get_or_create("light", DOMAIN, "127.0.0.1_light", config_entry=entry, suggested_object_id="porch")
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": f"{DOMAIN}/state", "entity_id": LIGHT})
+    unreachable = (await ws.receive_json())["result"]["unreachable"]
+    assert (unreachable["name"], unreachable["host"], unreachable["repair"]) == ("Porch", "127.0.0.1", False) and unreachable["since"]
+
+    later = dt_util.utcnow() + timedelta(minutes=11)
+    with patch("custom_components.trimlight_local.repairs.dt_util.utcnow", return_value=later):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"unreachable_{entry.entry_id}")
+    assert issue is not None and issue.is_fixable and issue.translation_key == "unreachable" and issue.translation_placeholders == {"name": "Porch", "host": "127.0.0.1"}
+
+    replacement = FakeController()
+    use_fixture(replacement, "sync_reply_factory.hex")
+    await replacement.start(8586, "127.0.0.2")
+    try:
+        assert await async_setup_component(hass, "repairs", {})
+        client = await hass_client()
+        flow = await (await client.post("/api/repairs/issues/fix", json={"handler": DOMAIN, "issue_id": f"unreachable_{entry.entry_id}"})).json()
+        assert (flow["type"], flow["step_id"]) == ("form", "address")
+        wrong = await (await client.post(f"/api/repairs/issues/fix/{flow['flow_id']}", json={CONF_HOST: "127.0.0.3"})).json()
+        assert wrong["errors"] == {"base": "cannot_connect"}
+        with patch("custom_components.trimlight_local.config_flow.discover", return_value=[]):
+            done = await (await client.post(f"/api/repairs/issues/fix/{flow['flow_id']}", json={CONF_HOST: "127.0.0.2"})).json()
+        assert done["type"] == "create_entry"
+        await wait_for(lambda: entry.state is config_entries.ConfigEntryState.LOADED, 15)
+        assert (entry.data[CONF_HOST], entry.unique_id, entry.data["check_contents"]) == ("127.0.0.2", "127.0.0.1", True)
+        assert ir.async_get(hass).async_get_issue(DOMAIN, f"unreachable_{entry.entry_id}") is None
+        await ws.send_json({"id": 2, "type": f"{DOMAIN}/state", "entity_id": LIGHT})
+        page = (await ws.receive_json())["result"]
+        assert "unreachable" not in page and page["reachable"] is True and page["contents"] == {"saved": None, "differences": None}
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        await replacement.stop()
+

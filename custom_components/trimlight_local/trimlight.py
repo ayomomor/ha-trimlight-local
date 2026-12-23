@@ -616,6 +616,7 @@ class TrimlightClient:
         self.on_busy_change: Callable[[], None] | None = None
         self._close_at = 0.0
         self._closer: asyncio.Task | None = None
+        self._shut = False
 
     @property
     def connected(self) -> bool:
@@ -642,6 +643,14 @@ class TrimlightClient:
             self._closer.cancel()
         async with self._lock:
             await self._close_locked()
+        # A request that held the lock meanwhile may have started a new closer.
+        if self._closer is not None and self._closer is not asyncio.current_task():
+            self._closer.cancel()
+
+    async def shutdown(self) -> None:
+        """Close the connection for good: later requests fail instead of connecting again."""
+        self._shut = True
+        await self.close()
 
     async def sync(self, *, fresh: bool = False, wait: float | None = None, linger: float | None = None) -> SyncState:
         """Read the controller state; this also sets the controller's clock from `clock`, as the app does.
@@ -848,6 +857,8 @@ class TrimlightClient:
 
     async def _connect_locked(self) -> None:
         await self._close_locked()
+        if self._shut:
+            raise TrimlightError(f"{self.host}: the connection was closed for good")
         _LOGGER.debug("Connecting to %s:%d", self.host, self.port)
         try:
             self._reader, self._writer = await asyncio.wait_for(asyncio.open_connection(self.host, self.port), CONNECT_TIMEOUT)

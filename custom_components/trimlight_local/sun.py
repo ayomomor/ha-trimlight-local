@@ -102,19 +102,22 @@ class SunRules:
         return cls(Store(hass, 1, f"{DOMAIN}.{entry_id}.sun"))
 
     async def async_load(self) -> None:
-        stored = await self.store.async_load() or {}
+        self.load_dict(await self.store.async_load() or {})
+
+    def load_dict(self, stored: dict[str, Any]) -> None:
         self.calendar = {int(k): _load_rule(v) for k, v in stored.get("calendar", {}).items()}
         self.daily = {int(k): _load_rule(v) for k, v in stored.get("daily", {}).items()}
         self.stopped = dict(stored.get("stopped", {}))
 
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "calendar": {str(k): _dump_rule(v) for k, v in self.calendar.items()},
+            "daily": {str(k): _dump_rule(v) for k, v in self.daily.items()},
+            "stopped": self.stopped,
+        }
+
     async def async_save(self) -> None:
-        await self.store.async_save(
-            {
-                "calendar": {str(k): _dump_rule(v) for k, v in self.calendar.items()},
-                "daily": {str(k): _dump_rule(v) for k, v in self.daily.items()},
-                "stopped": self.stopped,
-            }
-        )
+        await self.store.async_save(self.as_dict())
 
 
 def _load_rule(value: dict[str, Any]) -> SunRule:

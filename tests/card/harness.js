@@ -102,6 +102,7 @@ function calendarEvents(path) {
 }
 
 const calls = [];
+let unreachable = null;
 let heldService = null;
 let tourSeen = true;
 const wsCalls = [];
@@ -117,6 +118,22 @@ const hass = {
   },
   entities: Object.fromEntries(["light.porch", "select.porch_mode", "calendar.porch_schedules"].map((id) => [id, { entity_id: id, platform: "trimlight_local", device_id: "dev1" }])),
   callWS: async (msg) => {
+    if (msg.type === "trimlight_local/backup") {
+      wsCalls.push(msg);
+      return { format: "trimlight_local backup", version: 1, saved: "2026-12-23T12:00:00", name: "Porch", controller: { effects: [], calendar: [] }, settings: {} };
+    }
+    if (msg.type === "trimlight_local/restore") {
+      wsCalls.push(msg);
+      if (!msg.backup.effects && msg.backup.format !== "trimlight_local backup") throw new Error("This file isn't a Trimlight backup");
+      if (!msg.preview) STATE.copying = { done: 0, total: 3, step: "Saving Simple" };
+      return { name: "Porch", saved: "2026-12-20T09:30:00", settings: true, differences: [{ what: "Saved patterns and effects not on this controller", items: ["Simple", "Nigeria"] }] };
+    }
+    if (msg.type === "trimlight_local/contents") {
+      wsCalls.push(msg);
+      if (msg.action === "keep") STATE.contents = null;
+      else STATE.copying = { done: 1, total: 30, step: "Saving schedule 3" };
+      return {};
+    }
     if (msg.type === "trimlight_local/favourites") {
       wsCalls.push(msg);
       return { favourites: msg.favourites };
@@ -151,6 +168,7 @@ const hass = {
       return {};
     }
     if (msg.type !== "trimlight_local/state" || msg.entity_id !== "light.porch") throw new Error(`unexpected ${JSON.stringify(msg)}`);
+    if (unreachable) return { unreachable: { ...unreachable }, version: STATE.version };
     return JSON.parse(JSON.stringify(STATE));
   },
   callService: async (domain, service, data, target) => {
@@ -186,6 +204,58 @@ async function type(input, value) {
   input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   await tick();
+}
+
+async function testUnreachable() {
+  const went = [];
+  const realPush = history.pushState;
+  history.pushState = (state, title, url) => went.push(url);
+  const setup = "/config/integrations/integration/trimlight_local";
+  unreachable = { name: "Porch", host: "192.168.1.50", since: "2026-12-23T20:34:47+00:00", repair: false };
+  const page = makePage();
+  await tick();
+  await tick();
+  const { $, $$ } = inside(page);
+  const card = $(".unreachable");
+  const go = (key) => $$('[data-act="go"]').find((b) => b.dataset.key === key);
+  const touch = async (stamp) => {
+    page.hass = { ...hass, states: { ...hass.states, "light.porch": { ...hass.states["light.porch"], last_updated: stamp } } };
+    await tick();
+    await tick();
+  };
+  check("unreachable: the page says Home Assistant can't reach the controller, where it's trying, and what to do", !!card
+    && /^Home Assistant can't reach the Trimlight controller/.test(card.textContent) && /It's trying Porch at 192\.168\.1\.50, and hasn't had an answer since /.test(card.textContent)
+    && /If the controller's address changed, or it was replaced with a new one, change the address\./.test(card.textContent) && $$(".tabs button").length === 0, card ? card.textContent : $(".content").textContent);
+  check("unreachable: before the repair exists, Change the address opens the integration and says to use Reconfigure", !!go(setup) && go(setup).classList.contains("primary")
+    && !go("/config/repairs") && /Use ⋮, then Reconfigure\./.test(card.textContent));
+  go(setup).click();
+  await tick();
+  check("unreachable: Change the address goes to the integration's page", went.at(-1) === setup, JSON.stringify(went));
+
+  unreachable = { ...unreachable, repair: true };
+  await touch("unreachable-2");
+  check("unreachable: once there's a repair, Fix it in Repairs comes first", !!go("/config/repairs") && go("/config/repairs").classList.contains("primary") && !!go(setup) && !go(setup).classList.contains("primary"));
+  go("/config/repairs").click();
+  await tick();
+  check("unreachable: Fix it in Repairs goes to Repairs", went.at(-1) === "/config/repairs", JSON.stringify(went));
+
+  unreachable = null;
+  Object.assign(STATE, { reachable: false, unreachable_since: "2026-12-23T20:34:47+00:00", repair: false, contents: null, copying: null, copy_error: null });
+  await touch("unreachable-3");
+  const line = $(".contents-note");
+  check("unreachable: when it stops answering while the page is open, the page keeps what it last read and says so above it", !!line && $$(".tabs button").length > 0
+    && /^Home Assistant can't reach the controller at \S+ since /.test(line.textContent.trim()) && /What's shown here is what it last read\./.test(line.textContent) && !!go(setup), line ? line.textContent : "none");
+
+  Object.assign(STATE, { reachable: true, unreachable_since: null });
+  await touch("unreachable-4");
+  check("unreachable: the line goes when it answers again", !$(".contents-note"));
+  $$('[data-act="tab"]').find((b) => b.dataset.key === "settings").click();
+  await tick();
+  const facts = $(".address-row");
+  check("unreachable: Settings has Change the address next to the address, saying it's set in the integration with Reconfigure", !!facts && !!facts.querySelector(`[data-key="${setup}"]`)
+    && /The address is set in the integration, in Home Assistant's settings: use ⋮, then Reconfigure\./.test(facts.textContent), facts ? facts.textContent : "none");
+  history.pushState = realPush;
+  page.parentNode.removeChild(page);
 }
 
 function makePage() {
@@ -794,6 +864,80 @@ async function testHaControls() {
   page.remove();
 }
 
+async function testBackup() {
+  Object.assign(STATE, { contents: null, copying: null, copy_error: null, saved_copy: { saved: "2026-12-22T18:05:00" } });
+  const page = makePage();
+  await tick();
+  await tick();
+  const { $, $$ } = inside(page);
+  const act = (name, key) => $$(`[data-act="${name}"]`).find((b) => key === undefined || b.dataset.key === String(key));
+  const reload = async (stamp) => {
+    page.hass = { ...hass, states: { ...hass.states, "light.porch": { ...hass.states["light.porch"], last_updated: stamp } } };
+    await tick();
+    await tick();
+  };
+  act("tab", "settings").click();
+  await tick();
+  const card = $(".backup-card");
+  check("backup: Settings has a Backup card saying when Home Assistant's copy was last updated", !!card && /updates it whenever something changes, last on /.test(card.textContent)
+    && /sunset and sunrise times, holidays, favourites/.test(card.textContent) && !!act("backup-download") && !!act("restore-file"), card ? card.textContent : "none");
+
+  const clicked = [];
+  const realClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () { clicked.push(this.download); };
+  act("backup-download").click();
+  await tick();
+  HTMLAnchorElement.prototype.click = realClick;
+  check("backup: Download a backup saves a file named after the controller and the date", wsCalls.at(-1).type === "trimlight_local/backup" && /^porch-backup-\d{4}-\d{2}-\d{2}\.json$/.test(clicked[0] || ""), clicked.join());
+
+  const pick = async (content, done) => {
+    const input = $('[data-in="restore-file"]');
+    const files = new DataTransfer();
+    files.items.add(new File([JSON.stringify(content)], "trimlight-backup.json", { type: "application/json" }));
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    for (let i = 0; i < 200 && !done(); i++) await tick();
+  };
+  await pick({ effects: [], calendar: [] }, () => $(".restore-sheet"));
+  const sheet = $(".restore-sheet");
+  check("backup: restoring a file first shows what it would change", wsCalls.at(-1).type === "trimlight_local/restore" && wsCalls.at(-1).preview === true && !!sheet
+    && sheet.querySelector("h2").textContent === "Copy this backup onto the controller?" && /Simple, Nigeria/.test(sheet.textContent) && /settings in the backup are copied too/.test(sheet.textContent), sheet ? sheet.textContent : "no dialog");
+  act("restore-go").click();
+  await tick();
+  check("backup: Copy to this controller starts the copy", wsCalls.at(-1).type === "trimlight_local/restore" && !wsCalls.at(-1).preview && !$(".restore-sheet"));
+  await tick();
+  STATE.copying = { done: 2, total: 3, step: "Saving schedule 4" };
+  for (let i = 0; i < 150 && !/2 of 3/.test($(".copy-note") ? $(".copy-note").textContent : ""); i++) await tick();
+  check("backup: while copying, the page reads the progress again by itself", /^Copying onto the controller: 2 of 3\./.test($(".copy-note").textContent.trim()) && /Saving schedule 4/.test($(".copy-note").textContent),
+    $(".copy-note") ? $(".copy-note").textContent : "none");
+  STATE.copying = { done: 0, total: 3, step: "Saving Simple" };
+  await reload("copying");
+  check("backup: while copying, the page shows how far it has got", /^Copying onto the controller: 0 of 3\./.test($(".copy-note").textContent.trim()) && /Saving Simple/.test($(".copy-note").textContent), $(".copy-note") ? $(".copy-note").textContent : "none");
+  STATE.copying = null;
+  await pick({ hello: 1 }, () => $(".toast"));
+  check("backup: a file that isn't a backup says so", !$(".restore-sheet") && /isn't a Trimlight backup/.test($(".toast") ? $(".toast").textContent : ""));
+
+  STATE.contents = { saved: "2026-12-22T18:05:00", differences: [{ what: "Saved patterns and effects not on this controller", items: ["Simple", "Nigeria"] }, { what: "Schedules not on this controller, or different here", items: ["Simple, Jan 2 – Jan 15"] }] };
+  await reload("different");
+  const note = $(".contents-note");
+  check("contents: a controller missing the setup says what's missing, with Copy and Keep", !!note && note.querySelector("b").textContent === "This controller doesn't have your setup."
+    && /Simple, Nigeria/.test(note.textContent) && !!act("contents-copy") && !!act("contents-keep"), note ? note.textContent : "none");
+  act("contents-copy").click();
+  await tick();
+  check("contents: Copy to this controller copies Home Assistant's copy", JSON.stringify(wsCalls.at(-1)) === JSON.stringify({ type: "trimlight_local/contents", entity_id: "light.porch", action: "copy" }));
+  STATE.copying = null;
+  STATE.contents = { saved: null, differences: null };
+  await reload("nocopy");
+  const nocopy = $(".contents-note");
+  check("contents: with no copy in Home Assistant, it offers a backup file or keeping the controller", !!nocopy && nocopy.querySelector("b").textContent === "This is a different controller."
+    && !act("contents-copy") && !!act("restore-file") && !!act("contents-keep"), nocopy ? nocopy.textContent : "none");
+  act("contents-keep").click();
+  await tick();
+  await reload("kept");
+  check("contents: Keep this controller as it is clears the question", wsCalls.at(-1).action === "keep" && !$(".contents-note"));
+  page.remove();
+}
+
 async function run() {
   const hash = location.hash.slice(1);
   if (hash.startsWith("page-")) {
@@ -866,6 +1010,8 @@ async function run() {
   if (hash === "test") {
     await testPage();
     await testHaControls();
+    await testBackup();
+    await testUnreachable();
   }
 }
 

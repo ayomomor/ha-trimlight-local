@@ -4,7 +4,7 @@
  */
 
 const DOMAIN = "trimlight_local";
-const PAGE_VERSION = "0.5.7";
+const PAGE_VERSION = "0.5.8";
 // The phone app's colour swatches, in its order. null is its "no colour" swatch, which leaves those dots unlit.
 const PALETTE = ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#7800ff", "#ff2600", "#ffffff", "#dc6414", "#ff0078", "#00ffff", "#000000", null];
 const NEW_PATTERN = { mode: "static", speed: 128, brightness: 255, colors: [{ color: "#ff0000", dots: 5 }] };
@@ -461,6 +461,19 @@ const PAGE_STYLE = `
   .note { font-size: 12.5px; color: var(--muted); margin: 0; }
   .warn-box { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--radius-s); background: var(--accent-soft); margin-bottom: 14px; }
   .warn-box b { color: var(--warn); }
+  .contents-note { display: grid; gap: 8px; align-items: start; }
+  .contents-note .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .differences { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+  .differences li { display: grid; gap: 2px; }
+  .differences b { color: var(--fg); font-weight: 500; font-size: 13px; }
+  .differences span { color: var(--muted); font-size: 13px; }
+  .copy-error { color: var(--danger, #db4437); }
+  .restore-sheet { width: min(560px, 100%); }
+  .backup-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .unreachable { display: grid; gap: 10px; max-width: 640px; }
+  .unreachable p { margin: 0; }
+  .address-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .address-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
   .badge { font-size: 11px; padding: 1px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
@@ -764,8 +777,19 @@ class TrimlightPanel extends HTMLElement {
   }
 
   _onData(data) {
+    // A copy onto the controller, and a controller that stays out of reach, change no entity, which is what normally tells the page to read the state again.
+    clearTimeout(this._copyPoll);
+    if (data.unreachable) {
+      this._data = null;
+      this._unreachable = data.unreachable;
+      this._renderUnreachable();
+      this._copyPoll = setTimeout(() => this._host.reload(), 30000);
+      return;
+    }
+    this._unreachable = null;
     const first = !this._data;
     this._data = data;
+    if (data.copying) this._copyPoll = setTimeout(() => this._host.reload(), 2000);
     if (data.control && data.control.by === "schedule") this._tookOver = false;
     if (first) this._pickWhatIsOn(true);
     const s = this._s;
@@ -829,11 +853,110 @@ class TrimlightPanel extends HTMLElement {
     this._renderNow();
     this._tabsEl.innerHTML = PAGE_TABS.map(([key, label]) => `<button class="tab" role="tab" type="button" data-act="tab" data-key="${key}" aria-selected="${this._s.tab === key}">${label}</button>`).join("");
     const views = { patterns: this._patterns, effects: this._effects, music: this._music, schedules: this._schedules, daily: this._daily, combined: this._combinedView, settings: this._settings };
-    this._content.innerHTML = this._reloadNote() + views[this._s.tab].call(this);
+    this._content.innerHTML = this._reloadNote() + this._contentsNote() + views[this._s.tab].call(this);
     const drawer = this.shadowRoot.querySelector(".drawer");
     if (drawer) drawer.remove();
     if (this._s.tab === "schedules" && this._s.drawer) this._pageEl.insertAdjacentHTML("beforeend", this._drawerView());
     this._mountHaControls();
+  }
+
+  /* A different controller after an address change, a copy onto the controller under way, or one that failed. */
+  _renderUnreachable() {
+    const u = this._unreachable;
+    const since = u.since ? `, and hasn't had an answer since ${new Date(u.since).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
+    this._nowEl.innerHTML = "";
+    this._tabsEl.innerHTML = "";
+    this._tag.textContent = "Can't reach the controller";
+    this._content.innerHTML = `<div class="card unreachable"><h2>Home Assistant can't reach the Trimlight controller</h2>
+      <p class="sub">It's trying ${esc(u.name)} at ${esc(u.host)}${since}.</p>
+      <p>If the controller's address changed, or it was replaced with a new one, change the address. Otherwise check that the controller has power and is on your network.</p>
+      ${this._addressButtons(u.repair)}</div>`;
+  }
+
+  _addressButtons(repair) {
+    return `<div class="row address-buttons">${repair ? `<button class="btn primary" type="button" data-act="go" data-key="/config/repairs">Fix it in Repairs</button>` : ""}
+      <button class="btn ${repair ? "" : "primary"}" type="button" data-act="go" data-key="/config/integrations/integration/${DOMAIN}">Change the address</button></div>
+      <p class="note">Change the address opens the integration in Home Assistant's settings. Use ⋮, then Reconfigure.</p>`;
+  }
+
+  _contentsNote() {
+    const data = this._data;
+    if (data.reachable === false) {
+      const since = data.unreachable_since ? ` since ${new Date(data.unreachable_since).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
+      return `<div class="warn-box contents-note"><b>Home Assistant can't reach the controller at ${esc((data.device || {}).host)}${since}.</b>
+        <span>What's shown here is what it last read. If the controller's address changed, or it was replaced with a new one, change the address.</span>${this._addressButtons(data.repair)}</div>`;
+    }
+    const copying = data.copying;
+    if (copying) {
+      return `<div class="warn-box copy-note" role="status"><b>Copying onto the controller: ${copying.done} of ${copying.total}.</b><span>${esc(copying.step)}. Each schedule takes about 15 seconds while the controller saves it. You can leave this page; the copy carries on.</span></div>`;
+    }
+    const contents = data.contents;
+    const failed = data.copy_error ? `<span class="copy-error">The last copy stopped: ${esc(data.copy_error)}</span>` : "";
+    if (!contents) return failed ? `<div class="warn-box">${failed}</div>` : "";
+    if (!contents.differences) {
+      return `<div class="warn-box contents-note"><b>This is a different controller.</b>
+        <span>Home Assistant has no copy of the last controller's setup. If you saved a backup file, copy it onto this controller. Otherwise keep this controller as it is.</span>${failed}
+        <span class="row"><button class="btn primary" type="button" data-act="restore-file">Copy from a backup file…</button><button class="btn ghost" type="button" data-act="contents-keep">Keep this controller as it is</button></span></div>`;
+    }
+    const saved = contents.saved ? ` Home Assistant's copy is from ${new Date(contents.saved).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.` : "";
+    return `<div class="warn-box contents-note"><b>This controller doesn't have your setup.</b>
+      <span>It's missing these, or has them differently.${saved}</span>${this._differenceList(contents.differences)}${failed}
+      <span class="row"><button class="btn primary" type="button" data-act="contents-copy">Copy to this controller</button><button class="btn ghost" type="button" data-act="contents-keep">Keep this controller as it is</button><button class="btn ghost" type="button" data-act="restore-file">Copy from a backup file…</button></span></div>`;
+  }
+
+  _differenceList(differences) {
+    return `<ul class="differences">${differences.map((d) => `<li><b>${esc(d.what)}</b><span>${esc(d.items.join(", "))}</span></li>`).join("")}</ul>`;
+  }
+
+  _backupCard() {
+    const saved = this._data.saved_copy;
+    return `<div class="card backup-card" style="margin-top:18px"><h2>Backup</h2>
+      <p class="sub">Home Assistant keeps a copy of this controller's setup and updates it whenever something changes${saved && saved.saved ? `, last on ${esc(new Date(saved.saved).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}` : ""}. A backup file also holds the settings Home Assistant keeps: sunset and sunrise times, holidays, favourites, how long changes last and music.</p>
+      <div class="row"><button class="btn" type="button" data-act="backup-download">${icon("save")}Download a backup</button><button class="btn" type="button" data-act="restore-file">Restore from a file…</button></div>
+      <input type="file" accept=".json,application/json" data-in="restore-file" hidden></div>`;
+  }
+
+  async _downloadBackup() {
+    try {
+      const backup = await this._hass.callWS({ type: `${DOMAIN}/backup`, entity_id: this._entity });
+      const name = (backup.name || "trimlight").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 1)], { type: "application/json" }));
+      a.download = `${name}-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (err) {
+      this._toast(err.message || String(err), true);
+    }
+  }
+
+  _pickRestoreFile() {
+    let input = this.shadowRoot.querySelector('[data-in="restore-file"]');
+    if (!input) {
+      input = document.createElement("input");
+      Object.assign(input, { type: "file", accept: ".json,application/json", hidden: true });
+      input.dataset.in = "restore-file";
+      this._chooserEl.append(input);
+    }
+    input.value = "";
+    input.click();
+  }
+
+  async _previewRestore(file) {
+    let backup;
+    try {
+      backup = JSON.parse(await file.text());
+    } catch (err) {
+      this._toast("This file isn't a Trimlight backup", true);
+      return;
+    }
+    try {
+      const preview = await this._hass.callWS({ type: `${DOMAIN}/restore`, entity_id: this._entity, backup, preview: true });
+      this._s.chooser = { kind: "restore", backup, preview };
+      this._renderChooser();
+    } catch (err) {
+      this._toast(err.message || String(err), true);
+    }
   }
 
   _reloadNote() {
@@ -933,6 +1056,18 @@ class TrimlightPanel extends HTMLElement {
       return;
     }
     this._helpOpen = false;
+    if (chooser.kind === "restore") {
+      const { preview } = chooser;
+      const from = [preview.name, preview.saved ? new Date(preview.saved).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : null].filter(Boolean).join(", ");
+      this._chooserEl.innerHTML = `<div class="chooser" data-act="choose-cancel"><div class="sheet restore-sheet" role="dialog" aria-modal="true" aria-labelledby="choose-title" data-act="noop" tabindex="-1">
+          <h2 id="choose-title">Copy this backup onto the controller?</h2>
+          <p class="sub">${from ? `Backup of ${esc(from)}. ` : ""}${preview.differences.length ? "The controller is missing these, or has them differently. Copying replaces the controller's schedules with the backup's." : "The controller already matches this backup."}${preview.settings ? " Home Assistant's settings in the backup are copied too." : ""}</p>
+          ${preview.differences.length ? this._differenceList(preview.differences) : ""}
+          <div class="foot"><button class="btn ghost" type="button" data-act="choose-cancel">Cancel</button><button class="btn primary" type="button" data-act="restore-go">Copy to this controller</button></div>
+        </div></div>`;
+      this._chooserEl.querySelector(".sheet").focus();
+      return;
+    }
     this._chooserEl.innerHTML = `<div class="chooser" data-act="choose-cancel"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="choose-title" data-act="noop" tabindex="-1">
         <h2 id="choose-title">${esc(chooser.title)}</h2>
         <p class="sub">Then your schedules take over again. Until then, anything else you pick shows straight away.</p>
@@ -1873,12 +2008,15 @@ class TrimlightPanel extends HTMLElement {
         <p class="sub">${disabled ? "The lights are disabled: they stay off and your schedules are paused until you enable them." : "Turns the lights off and pauses your schedules, for example while you're away. They stay off until you enable them again."}</p>
         <div class="row">${disabled ? `<button class="btn primary" type="button" data-act="enable">${icon("power")}Enable the lights</button>` : `<button class="btn" type="button" data-act="disable">${icon("power")}Disable the lights</button>`}</div></div>
       ${this._ledCard(device)}
+      ${this._backupCard()}
       <div class="two" style="margin-top:18px">
         <div class="card"><h2>Controller</h2><p class="sub">What the controller reports about itself.</p>
           <div class="field" style="margin-bottom:16px"><span class="label">Name</span>
             <div class="row"><input class="input" style="flex:1" data-in="ctl-name" maxlength="25" value="${esc(name)}" aria-label="Controller name"><button class="btn" type="button" data-act="rename-controller" ${this._nameChanged() ? "" : "disabled"}>${icon("pencil")}Rename</button></div>
             <p class="note">The name the phone app shows: up to 25 letters, digits, spaces, - and _.</p></div>
-          <dl class="facts">${fact("Integration version", this._data.version)}${fact("Address", device.host)}${fact("Firmware", device.firmware)}${fact("MCU firmware", device.mcu_version)}${fact("Controller clock", device.clock ? device.clock.replace("T", " ") : null)}${fact("Clock sync", device.time_sync === "auto" ? "Automatic: Home Assistant sets it on every update" : device.time_sync === "manual" ? "Manual" : null)}</dl></div>
+          <dl class="facts">${fact("Integration version", this._data.version)}${fact("Address", device.host)}${fact("Firmware", device.firmware)}${fact("MCU firmware", device.mcu_version)}${fact("Controller clock", device.clock ? device.clock.replace("T", " ") : null)}${fact("Clock sync", device.time_sync === "auto" ? "Automatic: Home Assistant sets it on every update" : device.time_sync === "manual" ? "Manual" : null)}</dl>
+          <div class="row address-row"><button class="btn" type="button" data-act="go" data-key="/config/integrations/integration/${DOMAIN}">Change the address</button>
+            <span class="note">The address is set in the integration, in Home Assistant's settings: use ⋮, then Reconfigure.</span></div></div>
         <div class="card"><h2>Changes from the phone app and automations</h2><p class="sub">Your schedules normally run the lights. On this page you choose how long each change lasts. A change made in the Trimlight phone app or by an automation can't ask, so it lasts this long. Then your schedule takes over again.</p>
           <div class="seg" role="group" aria-label="Changes last">${(this._data.control.hold_choices || []).map((m) => `<button type="button" data-act="hold" data-key="${m ?? "keep"}" aria-pressed="${this._data.control.hold_minutes === m}">${holdLabel(m)}</button>`).join("")}</div></div>
       </div>`;
@@ -2064,6 +2202,21 @@ class TrimlightPanel extends HTMLElement {
       }
       case "help": this._help(); return;
       case "reload-page": location.reload(); return;
+      case "go":
+        history.pushState(null, "", key);
+        window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+        return;
+      case "backup-download": this._downloadBackup(); return;
+      case "restore-file": this._pickRestoreFile(); return;
+      case "restore-go": {
+        const backup = s.chooser && s.chooser.backup;
+        s.chooser = null;
+        this._renderChooser();
+        if (backup) this._ws("restore", { backup });
+        return;
+      }
+      case "contents-copy": this._ws("contents", { action: "copy" }); return;
+      case "contents-keep": this._ws("contents", { action: "keep" }, "This controller is kept as it is."); return;
       case "leave-stay": this._helpOpen = false; this._chooserEl.innerHTML = ""; return;
       case "leave-on": this._leave(); return;
       case "leave-resume": {
@@ -2309,6 +2462,10 @@ class TrimlightPanel extends HTMLElement {
     const field = t.dataset.in;
     if (!field) return;
     const s = this._s;
+    if (field === "restore-file") {
+      if (t.files && t.files[0]) this._previewRestore(t.files[0]);
+      return;
+    }
     switch (field) {
       case "mode": s.draft.mode = t.value; this._livePreview(); return;
       case "fx-colour": s.fxColour = t.value; break;

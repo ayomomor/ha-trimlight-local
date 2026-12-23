@@ -52,8 +52,8 @@ class FakeController:
         self._ignored: list[asyncio.StreamWriter] = []
         self.ignored_connections = 0
 
-    async def start(self, port: int = 0) -> int:
-        self._server = await asyncio.start_server(self._handle, "127.0.0.1", port)
+    async def start(self, port: int = 0, host: str = "127.0.0.1") -> int:
+        self._server = await asyncio.start_server(self._handle, host, port)
         return self._server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
@@ -75,6 +75,9 @@ class FakeController:
 
     def sync_data(self) -> bytes:
         return bytes((self.switch_state,)) + self.sync_tail
+
+    def state(self) -> trimlight.SyncState:
+        return trimlight.SyncState.from_data(self.sync_data())
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.connections += 1

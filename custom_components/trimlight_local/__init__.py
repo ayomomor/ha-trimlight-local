@@ -12,14 +12,16 @@ from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from . import websocket
 from .const import DATA_VERSION, DOMAIN, PANEL_URL_PATH, SUN_UPDATE_HOUR
-from .coordinator import TrimlightCoordinator, moved_notification_id, page_store, sun_notification_id
+from .coordinator import TrimlightCoordinator, contents_notification_id, moved_notification_id, page_store, sun_notification_id
 from .holiday_rules import HolidayRules
+from .repairs import note_reachable
 from .sun import SunRules
 from .trimlight import TrimlightClient
 
@@ -59,6 +61,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TrimlightConfigEntry) ->
         raise
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(coordinator.async_add_listener(coordinator.keep_copy))
+    coordinator.keep_copy()
     entry.async_on_unload(async_track_time_change(hass, coordinator.async_refresh_schedules, hour=SUN_UPDATE_HOUR, minute=0, second=0))
     entry.async_on_unload(coordinator.async_cancel_timers)
     entry.async_create_background_task(hass, coordinator.async_refresh_schedules(), "trimlight_local schedule dates and times")
@@ -68,7 +72,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TrimlightConfigEntry) ->
 
 async def async_unload_entry(hass: HomeAssistant, entry: TrimlightConfigEntry) -> bool:
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        await entry.runtime_data.client.close()
+        await entry.runtime_data.client.shutdown()
     return unloaded
 
 
@@ -79,5 +83,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: TrimlightConfigEntry) -
     for key in sun.stopped:
         persistent_notification.async_dismiss(hass, sun_notification_id(entry.entry_id, *key.split(":")))
     persistent_notification.async_dismiss(hass, moved_notification_id(entry.entry_id))
-    for store in (sun.store, HolidayRules.for_entry(hass, entry.entry_id).store, page_store(hass, entry.entry_id)):
+    persistent_notification.async_dismiss(hass, contents_notification_id(entry.entry_id))
+    note_reachable(hass, entry.entry_id)
+    for store in (sun.store, HolidayRules.for_entry(hass, entry.entry_id).store, page_store(hass, entry.entry_id), Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.backup")):
         await store.async_remove()

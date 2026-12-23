@@ -10,6 +10,16 @@
         "data_description": {
           "host": "The controller's address on your home network, such as 192.168.1.50."
         }
+      },
+      "reconfigure": {
+        "title": "Change the address",
+        "description": "Enter the controller's new IP address. If it's a different controller, the Trimlight page then shows what it's missing from the last one's setup, and asks whether to copy it.",
+        "data": {
+          "host": "IP address"
+        },
+        "data_description": {
+          "host": "The controller's address on your home network, such as 192.168.1.50."
+        }
       }
     },
     "error": {
@@ -17,7 +27,8 @@
       "busy": "The controller didn't answer. It talks to one app at a time, so another app is probably connected to it, such as the Trimlight app on a phone. Close that app and submit again."
     },
     "abort": {
-      "already_configured": "This controller is already configured."
+      "already_configured": "This controller is already configured.",
+      "reconfigure_successful": "The address is changed."
     }
   },
   "entity": {
@@ -479,6 +490,34 @@
         "day_of_the_dead": "Day of the Dead",
         "boxing_day": "Boxing Day",
         "kwanzaa": "Kwanzaa"
+      }
+    }
+  },
+  "issues": {
+    "unreachable": {
+      "title": "Home Assistant can't reach the Trimlight controller {name}",
+      "description": "Home Assistant hasn't been able to reach the controller at {host} for 10 minutes.",
+      "fix_flow": {
+        "step": {
+          "address": {
+            "title": "Change the address",
+            "description": "Home Assistant hasn't been able to reach the controller {name} at {host} for 10 minutes. If its address changed, or it was replaced with a new controller, enter the new IP address. Otherwise check that the controller has power and is on your network.",
+            "data": {
+              "host": "IP address"
+            },
+            "data_description": {
+              "host": "The controller's address on your home network, such as 192.168.1.50. The Trimlight app's device info or your router's list of connected devices shows it."
+            }
+          }
+        },
+        "error": {
+          "cannot_connect": "Could not connect to a controller at that address on TCP port 8586.",
+          "busy": "The controller didn't answer. It talks to one app at a time, so another app is probably connected to it, such as the Trimlight app on a phone. Close that app and submit again.",
+          "already_configured": "Another Trimlight controller in Home Assistant already uses that address."
+        },
+        "abort": {
+          "entry_removed": "This controller is no longer set up in Home Assistant."
+        }
       }
     }
   }

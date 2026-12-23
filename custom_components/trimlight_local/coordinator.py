@@ -7,6 +7,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from typing import Any
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
@@ -18,11 +19,13 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .const import COMBINED_EFFECT_NAME, CONF_DEVICE_CODE, DEFAULT_PIXEL_LEN, DEFAULT_SPEED, DOMAIN, SCAN_INTERVAL
+from .backup import FORMAT, VERSION, calendar_of, combined_of, controller_copy, daily_of, differences, led_of, library_of, look_key, overlays_of
+from .const import COMBINED_EFFECT_NAME, CONF_CHECK_CONTENTS, CONF_DEVICE_CODE, DEFAULT_PIXEL_LEN, DEFAULT_SPEED, DOMAIN, SCAN_INTERVAL
 from .control import BY_APP, BY_SCHEDULE, BY_YOU, DEFAULT_HOLD_MINUTES, HOLD_CHOICES, Hold, Window, lit_window, next_change
 from .effects import BUILTIN_EFFECTS
 from .music import FollowSettings, MusicFollower
 from .holiday_rules import HOLIDAYS, HolidayDates, HolidayRule, HolidayRules, WaitingSchedule, holiday_name, is_us_holiday
+from .repairs import note_reachable, note_unreachable
 from .sun import SunRule, SunRules, SunTime, TimeSetting, now, rule_for, window_times
 from .trimlight import (
     CATEGORY_BUILTIN,
@@ -142,8 +145,14 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
         self._last_find: datetime | None = None
         self._learnt_device_code = False
         self.music = MusicFollower(self)
+        self._copy_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.backup")
+        self.saved_copy: dict[str, Any] | None = None
+        self.contents: dict[str, Any] | None = None
+        self.copying: dict[str, Any] | None = None
+        self.copy_error: str | None = None
 
     async def async_load_stored(self) -> None:
+        self.saved_copy = await self._copy_store.async_load()
         await self.sun.async_load()
         await self.holidays.async_load()
         await self.holiday_dates.async_load(self.hass, now().date())
@@ -192,9 +201,14 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
                 raise UpdateFailed(str(err)) from err
             return self.data
         except TrimlightError as err:
+            note_unreachable(self.hass, self.config_entry)
             raise UpdateFailed(str(err)) from err
+        note_reachable(self.hass, self.config_entry.entry_id)
         self._follow_effect_settings(state.current_effect)
-        await self._forget_removed_schedules(state)
+        if not self.checking_contents and self._another_controller(state):
+            self.hass.config_entries.async_update_entry(self.config_entry, data={**self.config_entry.data, CONF_CHECK_CONTENTS: True})
+        if not self.checking_contents:
+            await self._forget_removed_schedules(state)
         self._check_hold(state)
         if not self._learnt_device_code:
             self._learnt_device_code = True
@@ -261,6 +275,175 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
                 for schedule_id in gone:
                     del rules.calendar[schedule_id]
                 await rules.async_save()
+
+    @property
+    def checking_contents(self) -> bool:
+        """A different controller's setup waits for the user's decision, or is being copied onto: Home Assistant's copy and its rules stay as they are."""
+        return bool(self.config_entry.data.get(CONF_CHECK_CONTENTS)) or self.copying is not None
+
+    @callback
+    def keep_copy(self) -> None:
+        """Keep Home Assistant's copy of the controller's setup up to date."""
+        data = self.data
+        if data is None or self.copying is not None:
+            return
+        if self.config_entry.data.get(CONF_CHECK_CONTENTS):
+            if self.contents is None:
+                self._check_contents(data)
+            return
+        copy = controller_copy(data)
+        identity = self._identity(data)
+        if self.saved_copy is None or self.saved_copy.get("controller") != copy or self.saved_copy.get("identity") != identity:
+            self.saved_copy = {"saved": now().isoformat(), "controller": copy, "identity": identity}
+            self.config_entry.async_create_task(self.hass, self._copy_store.async_save(self.saved_copy), "trimlight_local saved copy")
+
+    def _identity(self, data: SyncState) -> dict[str, Any]:
+        firmware = self.client.firmware
+        return {"firmware": firmware.version if firmware else None, "mcu": data.mcu_version}
+
+    def _another_controller(self, state: SyncState) -> bool:
+        """The controller answering may not be the one Home Assistant's copy is of: its firmware is different, for example after a replacement at the same address."""
+        known = (self.saved_copy or {}).get("identity")
+        if not known or not state.daily:
+            return False
+        current = self._identity(state)
+        return current["firmware"] is not None and current != known
+
+    def _check_contents(self, data: SyncState) -> None:
+        if not data.daily:
+            return
+        found = None if self.saved_copy is None else differences(self.saved_copy["controller"], data)
+        if found == []:
+            self._contents_settled()
+            return
+        self.contents = {"saved": None if self.saved_copy is None else self.saved_copy["saved"], "differences": found}
+        message = (
+            f"The Trimlight controller at {self.client.host} doesn't have the setup Home Assistant knows. Open the Trimlight page to copy it onto this controller, or keep this controller as it is."
+            if found
+            else f"The Trimlight controller at {self.client.host} is a different controller, and Home Assistant has no copy of the last one's setup. Open the Trimlight page to copy a backup file onto it, or keep this controller as it is."
+        )
+        persistent_notification.async_create(self.hass, message, title="Trimlight controller changed", notification_id=contents_notification_id(self.config_entry.entry_id))
+
+    def _contents_settled(self) -> None:
+        self.contents = None
+        if self.config_entry.data.get(CONF_CHECK_CONTENTS):
+            self.hass.config_entries.async_update_entry(self.config_entry, data={k: v for k, v in self.config_entry.data.items() if k != CONF_CHECK_CONTENTS})
+        persistent_notification.async_dismiss(self.hass, contents_notification_id(self.config_entry.entry_id))
+
+    async def async_keep_controller_contents(self) -> None:
+        """Keep the controller's setup as it is; Home Assistant's copy becomes this controller's from now on."""
+        self._contents_settled()
+        self.keep_copy()
+        self.async_update_listeners()
+
+    def backup(self) -> dict[str, Any]:
+        """The controller's setup and Home Assistant's Trimlight settings, as a backup file holds them."""
+        settings = self.music.settings
+        return {
+            "format": FORMAT,
+            "version": VERSION,
+            "saved": now().isoformat(),
+            "name": self.config_entry.title,
+            "controller": controller_copy(self._require_data()),
+            "settings": {
+                "sun": self.sun.as_dict(),
+                "holidays": self.holidays.as_dict(),
+                "page": {"favourites": self.favourites, "hold_minutes": self.hold_minutes, "music": {**dataclasses.asdict(settings), "color": list(settings.color), "on": False}},
+            },
+        }
+
+    async def async_copy_to_controller(self, backup: dict[str, Any], *, with_settings: bool) -> None:
+        """Copy a backup onto the controller. Schedules keep their numbers, which Home Assistant's sun and holiday rules go by."""
+        if self.copying is not None:
+            raise ServiceValidationError("A copy onto the controller is already under way")
+        steps = self._copy_steps(backup["controller"], self._require_data())
+        self.copying = {"done": 0, "total": len(steps), "step": ""}
+        self.copy_error = None
+        self.async_update_listeners()
+        try:
+            for label, write in steps:
+                self.copying = {**self.copying, "step": label}
+                self.async_update_listeners()
+                await write()
+                self.copying = {**self.copying, "done": self.copying["done"] + 1}
+            if with_settings and isinstance(backup.get("settings"), dict):
+                await self._apply_settings(backup["settings"])
+        except HomeAssistantError as err:
+            self.copy_error = str(err)
+            self.contents = None
+            raise
+        finally:
+            self.copying = None
+            self.async_update_listeners()
+        self._contents_settled()
+        self.keep_copy()
+        self.async_update_listeners()
+        self.config_entry.async_create_background_task(self.hass, self.async_refresh_schedules(), "trimlight_local schedule dates and times")
+
+    def _copy_steps(self, copy: dict[str, Any], data: SyncState) -> list[tuple[str, Callable[[], Awaitable[None]]]]:
+        steps: list[tuple[str, Callable[[], Awaitable[None]]]] = []
+        here = {e.name: e for e in data.library}
+        used = {e.id for e in data.library}
+        ids = {COMBINED_EFFECT_ID: COMBINED_EFFECT_ID}
+        for effect in library_of(copy):
+            existing = here.get(effect.name)
+            if existing is None:
+                ids[effect.id] = next_free_id(used, skip=COMBINED_EFFECT_ID)
+                used.add(ids[effect.id])
+            else:
+                ids[effect.id] = existing.id
+            target = dataclasses.replace(effect, id=ids[effect.id])
+            if existing is not None and look_key(existing) == look_key(target):
+                continue
+            send = (lambda t=target: self.client.add_library_effect(t)) if existing is None else (lambda t=target: self.client.modify_library_effect(t))
+            steps.append((f"Saving {effect.name}", lambda send=send, t=target: self._async_write(send, lambda s: (e := s.effect(t.id)) is not None and e.encode() == t.encode(), f"save {t.name!r}")))
+        if len(used) > MAX_LIBRARY_EFFECTS:
+            raise ServiceValidationError(f"The controller holds at most {MAX_LIBRARY_EFFECTS} saved effects, and this would need {len(used)}")
+
+        overlays = [Overlay(o.kind, ids[o.effect_id]) for o in overlays_of(copy) if o.effect_id in ids]
+        if set(overlays) != set(data.overlays):
+            steps.append(("Setting lightning and snow", lambda o=overlays: self._async_write(lambda: self.client.set_overlays(o), lambda s: set(s.overlays) == set(o), "change lightning and snow")))
+        combined = combined_of(copy)
+        if combined is not None:
+            target = CombinedEffect(tuple(ids[i] for i in combined.effect_ids if i in ids), combined.interval)
+            if target.effect_ids and target != data.combined:
+                steps.append(("Setting the combined effect", lambda t=target: self._async_write(lambda: self.client.set_combined_effect(t), lambda s: s.combined == t, "change the combined effect")))
+
+        wanted = [dataclasses.replace(s, effect_id=ids[s.effect_id]) for s in calendar_of(copy) if s.effect_id in ids]
+        wanted_ids = {s.id for s in wanted}
+        current = {s.id: s for s in data.calendar}
+        for schedule_id in [i for i in current if i not in wanted_ids]:
+            steps.append((f"Removing schedule {schedule_id}", lambda i=schedule_id: self._async_write(lambda: self.client.delete_calendar_schedule(i), lambda s: all(c.id != i for c in s.calendar), f"delete schedule {i}")))
+        for schedule in wanted:
+            if current.get(schedule.id) != schedule:
+                steps.append((f"Saving schedule {schedule.id}", lambda t=schedule: self._async_write_calendar(t, t.id not in current)))
+        for index, daily in enumerate(daily_of(copy)[: len(data.daily)]):
+            target = dataclasses.replace(daily, effect_id=ids.get(daily.effect_id, data.daily[index].effect_id))
+            if target != data.daily[index]:
+                steps.append((f"Saving daily schedule {index + 1}", lambda i=index, t=target: self._async_write_daily(i, t)))
+
+        ic_type, channel_order, ports = led_of(copy)
+        old = self.led_setup()
+        new = LedSetup(old.ic_type if ic_type is None else ic_type, old.channel_order if channel_order is None else channel_order, ports if len(ports) == len(old.ports) else old.ports)
+        if new != old:
+            steps.append(("Setting the LED setup", lambda before=old, after=new: self._async_write_led_setup(before, after)))
+        return steps
+
+    async def _apply_settings(self, settings: dict[str, Any]) -> None:
+        if isinstance(settings.get("sun"), dict):
+            self.sun.load_dict(settings["sun"])
+            await self.sun.async_save()
+        if isinstance(settings.get("holidays"), dict):
+            self.holidays.load_dict(settings["holidays"])
+            await self.holidays.async_save()
+        page = settings.get("page") if isinstance(settings.get("page"), dict) else {}
+        if isinstance(page.get("favourites"), list):
+            self.favourites = [int(i) for i in page["favourites"]]
+        if "hold_minutes" in page and page["hold_minutes"] in HOLD_CHOICES:
+            self.hold_minutes = page["hold_minutes"]
+        if isinstance(page.get("music"), dict):
+            self.music.settings = FollowSettings.from_dict({**dataclasses.asdict(self.music.settings), "color": list(self.music.settings.color), **page["music"], "on": False})
+        await self._save_page()
 
     @property
     def busy(self) -> bool:
@@ -827,6 +1010,8 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
 
     async def async_refresh_schedules(self, _: datetime | None = None) -> None:
         """The daily update: holiday schedules move on to their coming dates, then sun times follow the sun."""
+        if self.checking_contents:
+            return
         if not self.client.busy:
             await self.holiday_dates.async_load(self.hass, now().date())
             await self.async_refresh_holiday_dates()
@@ -1283,6 +1468,10 @@ def page_store(hass: HomeAssistant, entry_id: str) -> Store:
 
 def sun_notification_id(entry_id: str, kind: str, key: int | str) -> str:
     return f"{DOMAIN}_sun_{entry_id}_{kind}_{key}"
+
+
+def contents_notification_id(entry_id: str) -> str:
+    return f"{DOMAIN}_contents_{entry_id}"
 
 
 def moved_notification_id(entry_id: str) -> str:

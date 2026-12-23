@@ -12,8 +12,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from homeassistant.const import SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
+from homeassistant.const import CONF_HOST, SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
 
+from .backup import differences, read_backup
+from .repairs import has_repair, unreachable_since
 from .const import COMBINED_EFFECT_NAME, DATA_VERSION, DOMAIN, MUSIC_EFFECTS, PATTERN_MODES, REPEATS
 from .control import HOLD_CHOICES
 from .music import DELAY_RANGE_MS
@@ -45,6 +47,9 @@ _REPEAT_KEYS = {value: key for key, value in REPEATS.items()}
 @callback
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_state)
+    websocket_api.async_register_command(hass, ws_backup)
+    websocket_api.async_register_command(hass, ws_restore)
+    websocket_api.async_register_command(hass, ws_contents)
     websocket_api.async_register_command(hass, ws_favourites)
     websocket_api.async_register_command(hass, ws_led_test)
     websocket_api.async_register_command(hass, ws_led_setup)
@@ -60,6 +65,16 @@ def async_register(hass: HomeAssistant) -> None:
 @callback
 def ws_state(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     found = _entry(hass, msg["entity_id"])
+    if found is None and (waiting := _entry(hass, msg["entity_id"], loaded=False)) is not None:
+        since = unreachable_since(hass, waiting.entry_id)
+        connection.send_result(
+            msg["id"],
+            {
+                "unreachable": {"name": waiting.title, "host": waiting.data.get(CONF_HOST), "since": None if since is None else since.isoformat(), "repair": has_repair(hass, waiting.entry_id)},
+                "version": hass.data.get(DATA_VERSION),
+            },
+        )
+        return
     if found is None or found.runtime_data.data is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, f"{msg['entity_id']} is not a Trimlight light that is set up and reachable")
         return
@@ -124,6 +139,73 @@ async def ws_led_setup(hass: HomeAssistant, connection: websocket_api.ActiveConn
 @websocket_api.async_response
 async def ws_waiting_delete(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     await _run_on_controller(hass, connection, msg, lambda c: c.async_delete_waiting_schedule(msg["waiting_id"]))
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/backup", vol.Required("entity_id"): cv.entity_id})
+@callback
+def ws_backup(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    found = _entry(hass, msg["entity_id"])
+    if found is None or found.runtime_data.data is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, f"{msg['entity_id']} is not a Trimlight light that is set up and reachable")
+        return
+    connection.send_result(msg["id"], found.runtime_data.backup())
+
+
+def _start_copy(hass: HomeAssistant, entry: ConfigEntry, backup: dict[str, Any], with_settings: bool) -> None:
+    async def copy() -> None:
+        try:
+            await entry.runtime_data.async_copy_to_controller(backup, with_settings=with_settings)
+        except HomeAssistantError:
+            pass
+
+    entry.async_create_background_task(hass, copy(), "trimlight_local copy onto the controller")
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/restore", vol.Required("entity_id"): cv.entity_id, vol.Required("backup"): dict, vol.Optional("preview", default=False): bool, vol.Optional("settings", default=True): bool}
+)
+@callback
+def ws_restore(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Show what a backup file would change on the controller, or copy it on, in the background."""
+    found = _entry(hass, msg["entity_id"])
+    if found is None or found.runtime_data.data is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, f"{msg['entity_id']} is not a Trimlight light that is set up and reachable")
+        return
+    coordinator = found.runtime_data
+    try:
+        backup = read_backup(msg["backup"])
+        changes = differences(backup["controller"], coordinator.data)
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "failed", str(err))
+        return
+    if not msg["preview"]:
+        if coordinator.copying is not None:
+            connection.send_error(msg["id"], "failed", "A copy onto the controller is already under way")
+            return
+        _start_copy(hass, found, backup, msg["settings"])
+    connection.send_result(msg["id"], {"name": backup.get("name"), "saved": backup.get("saved"), "differences": changes, "settings": isinstance(backup.get("settings"), dict)})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/contents", vol.Required("entity_id"): cv.entity_id, vol.Required("action"): vol.In(["keep", "copy"])})
+@websocket_api.async_response
+async def ws_contents(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """After the address changed: keep the controller's own setup, or copy Home Assistant's saved copy onto it."""
+    found = _entry(hass, msg["entity_id"])
+    if found is None or found.runtime_data.data is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, f"{msg['entity_id']} is not a Trimlight light that is set up and reachable")
+        return
+    coordinator = found.runtime_data
+    if msg["action"] == "keep":
+        await coordinator.async_keep_controller_contents()
+    elif coordinator.saved_copy is None:
+        connection.send_error(msg["id"], "failed", "Home Assistant has no copy of the last controller's setup; copy a backup file instead")
+        return
+    elif coordinator.copying is not None:
+        connection.send_error(msg["id"], "failed", "A copy onto the controller is already under way")
+        return
+    else:
+        _start_copy(hass, found, {"controller": coordinator.saved_copy["controller"]}, False)
+    connection.send_result(msg["id"], {})
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/rename", vol.Required("entity_id"): cv.entity_id, vol.Required("name"): str})
@@ -206,6 +288,13 @@ def describe(coordinator: TrimlightCoordinator, entity_ids: dict[str, str]) -> d
         "favourites": coordinator.favourites,
         "music": _music(data.music),
         "device": _device(coordinator),
+        "reachable": coordinator.last_update_success,
+        "unreachable_since": None if (since := unreachable_since(coordinator.hass, coordinator.config_entry.entry_id)) is None else since.isoformat(),
+        "repair": has_repair(coordinator.hass, coordinator.config_entry.entry_id),
+        "contents": coordinator.contents,
+        "copying": coordinator.copying,
+        "copy_error": coordinator.copy_error,
+        "saved_copy": None if coordinator.saved_copy is None else {"saved": coordinator.saved_copy.get("saved")},
         "limits": {"colors": SEGMENT_COUNT, "dots": MAX_SEGMENT_DOTS, "name": LIBRARY_NAME_LEN},
         "effects": effects,
         "current": None if current is None else {"speed": current.speed, "brightness": current.brightness, **_look(current.category, current.mode, current.segments, current.pixel_len, current.reverse)},
@@ -366,11 +455,12 @@ def _clock(value: Any) -> str | None:
     return None if value is None else f"{value:%H:%M}"
 
 
-def _entry(hass: HomeAssistant, entity_id: str) -> ConfigEntry | None:
+def _entry(hass: HomeAssistant, entity_id: str, *, loaded: bool = True) -> ConfigEntry | None:
+    """The light's config entry; with `loaded` False, also one that isn't set up, such as while its controller can't be reached."""
     if (entity := er.async_get(hass).async_get(entity_id)) is None or entity.platform != DOMAIN or entity.config_entry_id is None:
         return None
     entry = hass.config_entries.async_get_entry(entity.config_entry_id)
-    return entry if entry is not None and entry.state is ConfigEntryState.LOADED else None
+    return entry if entry is not None and (not loaded or entry.state is ConfigEntryState.LOADED) else None
 
 
 def _entity_ids(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, str]:

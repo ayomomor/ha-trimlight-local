@@ -45,6 +45,16 @@ Then:
 
 The Home Assistant machine must be able to reach the controller on **TCP 8586**. Give the controller a fixed IP address (a DHCP reservation in your router). If its address changes anyway, Home Assistant finds it again by its device code, switches to the new address and tells you in a notification.
 
+### A new address or a replacement controller
+
+To change the address, go to **Settings → Devices & services → Trimlight Edge (Local) → ⋮ → Reconfigure** and enter the new IP address. This also works for a replacement controller.
+
+When Home Assistant can't reach the controller, the Trimlight page says so, with a **Change the address** button that opens the integration. If it still can't reach it after 10 minutes, **Settings → Repairs** shows "Home Assistant can't reach the Trimlight controller", and its **Fix** button asks for the new address.
+
+Home Assistant keeps a copy of the controller's setup: saved patterns and effects, schedules, daily schedules, the combined effect, lightning and snow, and the LED setup. After the address changes, and whenever a controller with different firmware answers, it compares that copy with what the controller holds. If the controller is missing any of it, the Trimlight page lists what's missing and asks whether to **Copy to this controller** or **Keep this controller as it is**, and a notification points there. Until you choose, Home Assistant keeps its copy and its sunset, sunrise and holiday settings as they are.
+
+Copying keeps each schedule's number, so the sunset, sunrise and holiday settings Home Assistant keeps for it still apply. The controller takes about 15 seconds to save each schedule, so a copy with many schedules takes a few minutes; the page shows how far it has got.
+
 Tested with Home Assistant 2026.10 and 2026.11.
 
 ## What you get
@@ -242,6 +252,9 @@ Schedules, saved effects, the combined effect and the LED setup are stored on th
 - `.storage/trimlight_local.<id>.sun`: sunset and sunrise settings, and schedules that no longer follow them.
 - `.storage/trimlight_local.<id>.holidays`: holiday settings, and schedules waiting for their dates.
 - `.storage/trimlight_local.<id>.page`: Trimlight page settings (favourites, how long changes from the Trimlight app and automations last, the current On time, and music settings).
+- `.storage/trimlight_local.<id>.backup`: a copy of the controller's setup, updated whenever it changes, for copying onto a replacement controller.
+
+The Trimlight page's Settings tab can also download a backup file with the controller's setup and the settings above, and restore one onto a controller. Before restoring, it shows what the file would change.
 
 These files are included in Home Assistant backups. When Home Assistant is off, the controller keeps the times and dates it was last sent; they are updated when Home Assistant starts. After moving to a new Home Assistant installation, or removing and adding the integration again, set the sunset, sunrise and holiday settings again on the affected schedules; the schedules stay on the controller with their last fixed times and dates. Removing the integration deletes these files.
 
@@ -281,7 +294,8 @@ The integration adds **Trimlight** to the sidebar, a local stand-in for the phon
     - **LED chip**: tap a chip type to try it. Flickering or random colours mean the chip type is wrong.
     - **Colour order**: tap one to try it, or use **Find the right order**: it shows red, then green, and asks what colour you see each time. It works out the order from your two answers, then asks you to check it.
     - **Ports**: each output's first and last dot, and whether it is used. **Try** sends all four.
-  - **Controller**: rename it (the name the phone app shows), plus the integration version and the controller's address, firmware and clock.
+  - **Controller**: rename it (the name the phone app shows), plus the integration version and the controller's address, firmware and clock, and **Change the address**, which opens the integration, where **⋮ → Reconfigure** changes it.
+  - **Backup**: when Home Assistant's copy of the controller's setup was last updated, **Download a backup**, and **Restore from a file…**, which shows what the file would change before copying it onto the controller.
 
 With more than one controller, a picker appears in the header. On a phone, the menu button at the top left opens the sidebar.
 

@@ -291,16 +291,19 @@ class HolidayRules:
         return f"w{max((int(k[1:]) for k in self.waiting), default=0) + 1}"
 
     async def async_load(self) -> None:
-        stored = await self.store.async_load() or {}
+        self.load_dict(await self.store.async_load() or {})
+
+    def load_dict(self, stored: dict[str, Any]) -> None:
         self.calendar = {int(k): _load_rule(v) for k, v in stored.get("calendar", {}).items()}
         self.waiting = {
             k: WaitingSchedule(_load_rule(v), int(v["effect_id"]), _load_time(v["on"]), _load_time(v["off"])) for k, v in stored.get("waiting", {}).items()
         }
 
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "calendar": {str(k): _dump_rule(r) for k, r in self.calendar.items()},
+            "waiting": {k: {**_dump_rule(w.rule), "effect_id": w.effect_id, "on": _dump_time(w.on), "off": _dump_time(w.off)} for k, w in self.waiting.items()},
+        }
+
     async def async_save(self) -> None:
-        await self.store.async_save(
-            {
-                "calendar": {str(k): _dump_rule(r) for k, r in self.calendar.items()},
-                "waiting": {k: {**_dump_rule(w.rule), "effect_id": w.effect_id, "on": _dump_time(w.on), "off": _dump_time(w.off)} for k, w in self.waiting.items()},
-            }
-        )
+        await self.store.async_save(self.as_dict())

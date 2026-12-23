@@ -6,6 +6,8 @@ from .trimlight import Repeat
 DOMAIN = "trimlight_local"
 DATA_VERSION = f"{DOMAIN}_version"
 CONF_DEVICE_CODE = "device_code"
+# Set when the address changes, until the user decides what to do about a controller whose setup differs from the last one.
+CONF_CHECK_CONTENTS = "check_contents"
 
 DEFAULT_SPEED = 100
 DEFAULT_PIXEL_LEN = 30
