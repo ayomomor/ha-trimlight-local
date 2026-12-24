@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import hashlib
 import sys
 import unittest
@@ -162,6 +163,51 @@ class EncodingTests(unittest.TestCase):
         state = trimlight.SyncState.from_data(data[:3200])
         self.assertEqual((len(state.library), state.combined, state.calendar, state.current_effect), (17, trimlight.CombinedEffect((12,), 5), (), None))
         self.assertEqual(trimlight.SyncState.from_data(bytes(23) + b"\x05").library, ())
+
+    def test_parse_captured_sync_with_high_counts(self):
+        # This controller stated 24 saved effects and 6 calendar schedules, but sent 23 and 3.
+        data = bytes.fromhex((Path(__file__).parent / "fixtures" / "sync_reply_high_counts.hex").read_text().strip())
+        self.assertEqual((data[22], data[4213]), (24, 6))
+        state = trimlight.SyncState.from_data(data)
+        self.assertEqual([e.id for e in state.library], [1, *range(3, 25)])
+        self.assertEqual(state.combined, trimlight.CombinedEffect((1, 6), 5))
+        self.assertEqual([s.id for s in state.calendar], [1, 2, 3])
+        self.assertEqual((state.calendar[2].start, state.calendar[2].on_time, state.calendar[2].off_time), ((11, 11), time(16, 0), time(0, 0)))
+        self.assertEqual([(d.enabled, d.repeat, d.on_time, d.off_time) for d in state.daily], [(True, trimlight.Repeat.EVERY_DAY, time(16, 15), time(0, 0)), (True, trimlight.Repeat.EVERY_DAY, time(0, 0), time(5, 0))])
+        self.assertEqual([state.effect(d.effect_id).name for d in state.daily], ["Peppermint", "Security Lighting"])
+        self.assertEqual([o.kind for o in state.overlays], [trimlight.OverlayKind.LIGHTNING])
+        self.assertEqual(state.clock, datetime(2026, 12, 19, 14, 16))
+
+    def test_high_counts_decode_like_the_right_ones(self):
+        for name in ("sync_reply", "sync_reply_builtin", "sync_reply_factory", "sync_reply_music"):
+            data = bytes.fromhex((Path(__file__).parent / "fixtures" / f"{name}.hex").read_text().strip())
+            expected = trimlight.SyncState.from_data(data)
+            library_end = 23 + sum(len(e.encode()) for e in expected.library)
+            calendar_count_at = library_end + 2 + data[library_end]
+            for extra_effects, extra_schedules in ((1, 0), (0, 1), (1, 3), (5, 5)):
+                with self.subTest(name, extra_effects=extra_effects, extra_schedules=extra_schedules):
+                    high = bytearray(data)
+                    high[22] += extra_effects
+                    high[calendar_count_at] += extra_schedules
+                    state = trimlight.SyncState.from_data(bytes(high))
+                    self.assertEqual(dataclasses.replace(state, raw=data), expected)
+
+    def test_lower_counts_need_the_right_weekday(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        data = bytes.fromhex((fixtures / "sync_reply_high_counts.hex").read_text().strip())
+        self.assertEqual(data[-1], 6)  # 2026-12-19 is a Saturday.
+        self.assertEqual(trimlight.SyncState.from_data(data[:-1] + b"\x05").library, ())
+        # Cut off here, 5 effects and no schedules fit by chance, with a clock in 2255 but the wrong weekday.
+        data = bytes.fromhex((fixtures / "sync_reply.hex").read_text().strip())
+        self.assertEqual(trimlight.SyncState.from_data(data[:980]).library, ())
+        # Stated counts that fit are accepted whatever the last byte is.
+        state = trimlight.SyncState.from_data(data[:-1] + b"\x05")
+        self.assertEqual((len(state.library), len(state.calendar), state.clock), (17, 11, datetime(2026, 11, 8, 19, 50, 45)))
+
+    def test_counts_that_never_fit_are_read_as_stated(self):
+        data = bytes.fromhex((Path(__file__).parent / "fixtures" / "sync_reply.hex").read_text().strip())
+        state = trimlight.SyncState.from_data(data + b"\0")
+        self.assertEqual((len(state.library), len(state.calendar), state.clock), (17, 11, datetime(2026, 11, 8, 19, 50, 45)))
 
     def test_effect_tables(self):
         self.assertEqual((len(effects.BUILTIN_EFFECTS), len(effects.CUSTOM_MODES_V1), len(effects.CUSTOM_MODES_V2)), (180, 18, 21))
