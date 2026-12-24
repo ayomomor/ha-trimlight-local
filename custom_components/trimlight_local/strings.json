@@ -38,7 +38,7 @@
         "state": {
           "off": "Off",
           "manual": "Manual",
-          "timer": "Timer"
+          "timer": "Schedule"
         }
       },
       "daily_schedule_effect": {

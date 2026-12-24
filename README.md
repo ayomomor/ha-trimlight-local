@@ -61,7 +61,7 @@ Tested with Home Assistant 2026.10 and 2026.11.
 
 - **A Trimlight page in the sidebar**, installed with the integration. See below.
 - **Light**
-  - on/off: on means the lights are lit, in Manual mode or while a schedule runs in Timer mode
+  - on/off: on means the lights are lit, in Manual mode or while a schedule runs in Schedule mode
   - brightness
   - RGB colour
   - your saved effects, by name (read from the controller's library)
@@ -69,16 +69,16 @@ Tested with Home Assistant 2026.10 and 2026.11.
 - **Mode select**
   - Off
   - Manual: whatever was last shown
-  - Timer: the schedules stored on the controller
-  - Choosing Off or Manual here is a change like any other; see [Timer is the normal mode](#timer-is-the-normal-mode).
+  - Schedule: the schedules stored on the controller (the phone app calls it Timer; in automations the option is `timer`)
+  - Choosing Off or Manual here is a change like any other; see [Schedule is the normal mode](#schedule-is-the-normal-mode).
 - **Effect speed** (0–255) and **Effect length** (1–90 dots) sliders, and a **Reverse direction** switch.
   - They show the settings of the effect on the lights, including one started from the phone app.
   - Changing one updates the effect on the lights straight away.
   - Speed applies to every effect. Length and direction apply to built-in effects only.
-  - When the lights are off or on a timer, a change is kept and used for the next effect.
+  - When the lights are off or on Schedule, a change is kept and used for the next effect.
 - **Schedules calendar**: the controller's schedules, one event per night, with the effect as the title and the schedule number in the description.
   - Enabled daily schedules appear too, marked "(daily)".
-  - Schedules run when Mode is Timer.
+  - Schedules run when Mode is Schedule.
   - The calendar also shows in Home Assistant's own Calendar page.
 - **Daily schedules 1 and 2**, on the device page under Configuration. Each has:
   - an on/off switch;
@@ -144,16 +144,16 @@ data:
 
 Schedules can show saved effects and the combined effect, but not built-in effects directly; save a built-in effect first with `save_effect` while it is showing. The year in the dates is ignored: schedules repeat every year.
 
-### Timer is the normal mode
+### Schedule is the normal mode
 
-Timer is the controller's normal mode: its schedules switch the lights on and off. A change made by hand is a short override, the way a thermostat holds a temperature:
+Schedule is the controller's normal mode: its schedules switch the lights on and off. A change made by hand is a short override, the way a thermostat holds a temperature:
 
-- **What counts**: picking an effect, a colour, a pattern or music, or turning the lights on or off, whether from the Trimlight page, Home Assistant, an automation or the Trimlight app.
-- **How long**: on the Trimlight page you choose each time you tap **On** (see below). A change made anywhere else lasts 1 hour. Then the controller goes back to Timer, and the lights do whatever the schedules say at that moment. A schedule's own on or off time that falls inside the change is skipped: an effect turned on at 10 pm, with a schedule that switches off at 10:30 pm, stays on until 11 pm and then goes off.
-- **Settings → Changes from the phone app and automations** sets that length: 30 minutes, 1, 2 or 4 hours, or until changed.
-- **On the page**: the top says **On schedule** or **On**, counts down the time left while On, and says what the schedules do after that. **On schedule** hands the lights back at once.
+- **What counts**: picking an effect, a colour, a scene or music, or turning the lights on or off, whether from the Trimlight page, Home Assistant, an automation or the Trimlight app.
+- **How long**: on the Trimlight page you choose each time you select **Manual** (see below). A change made anywhere else lasts 1 hour. Then the controller goes back to Schedule, and the lights do whatever the schedules say at that moment. A schedule's own on or off time that falls inside the change is skipped: an effect turned on at 10 pm, with a schedule that switches off at 10:30 pm, stays on until 11 pm and then goes off.
+- **Device → Changes from the phone app and automations** sets that length: 30 minutes, 1, 2 or 4 hours, or until changed.
+- **On the page**: the line at the top says what is running, counts down the time left on a change, and says what the schedules do after that. **Schedule** hands the lights back at once.
 - **In automations**: the services `trimlight_local.keep_change` and `trimlight_local.resume_schedule`, and the light's attributes `controlled_by` (`schedule`, `you` or `app`) and `back_to_schedule_at`.
-- **Run by automations instead**: set the length to **Until changed**, and Home Assistant never switches the controller back to Timer by itself.
+- **Run by automations instead**: set the length to **Until changed**, and Home Assistant never switches the controller back to Schedule by itself.
 
 ```yaml
 action: trimlight_local.keep_change
@@ -230,7 +230,7 @@ The controller only stores a month and day, and repeats them every year. So Home
 
 - **When you save**, writes the dates of the next nights the schedule gets, or the current ones while they are running.
 - **Every day at noon**, moves each schedule on once its last night has passed.
-- **Only writes dates once they can't come round early.** Diwali on Oct 17, 2028 can't be written in November 2026, or the controller would light it on Oct 17, 2027 too. Until it can, the schedule keeps its old dates if those can't come round either. Otherwise Home Assistant takes it off the controller and holds it. A held schedule shows on the Schedules tab with a dashed outline, saying when it next lights and when it goes back on.
+- **Only writes dates once they can't come round early.** Diwali on Oct 17, 2028 can't be written in November 2026, or the controller would light it on Oct 17, 2027 too. Until it can, the schedule keeps its old dates if those can't come round either. Otherwise Home Assistant takes it off the controller and holds it. A held schedule shows on the Schedule tab with a dashed outline, saying when it next lights and when it goes back on.
 - **The calendar** shows each year's own nights, without the years a schedule skips.
 - **If you change its dates in the phone app**, stops moving it, as with sun times.
 
@@ -251,10 +251,11 @@ Schedules, saved effects, the combined effect and the LED setup are stored on th
 
 - `.storage/trimlight_local.<id>.sun`: sunset and sunrise settings, and schedules that no longer follow them.
 - `.storage/trimlight_local.<id>.holidays`: holiday settings, and schedules waiting for their dates.
-- `.storage/trimlight_local.<id>.page`: Trimlight page settings (favourites, how long changes from the Trimlight app and automations last, the current On time, and music settings).
+- `.storage/trimlight_local.<id>.page`: Trimlight page settings (favourites, how long changes from the Trimlight app and automations last, when the current Manual change ends, and music settings).
 - `.storage/trimlight_local.<id>.backup`: a copy of the controller's setup, updated whenever it changes, for copying onto a replacement controller.
+- `trimlight_local/house-<id>.glb`: the 3D model of your house, if you uploaded one for the page's preview.
 
-The Trimlight page's Settings tab can also download a backup file with the controller's setup and the settings above, and restore one onto a controller. Before restoring, it shows what the file would change.
+The Trimlight page's Device tab can also download a backup file with the controller's setup and the settings above, and restore one onto a controller. It asks before copying a file onto the controller.
 
 These files are included in Home Assistant backups. When Home Assistant is off, the controller keeps the times and dates it was last sent; they are updated when Home Assistant starts. After moving to a new Home Assistant installation, or removing and adding the integration again, set the sunset, sunrise and holiday settings again on the affected schedules; the schedules stay on the controller with their last fixed times and dates. Removing the integration deletes these files.
 
@@ -263,41 +264,97 @@ These files are included in Home Assistant backups. When Home Assistant is off, 
 The integration adds **Trimlight** to the sidebar, a local stand-in for the phone app. There is nothing else to install. It uses Home Assistant's theme, light or dark.
 
 - **At the top**:
-  - a night-time roofline showing what is on the roof now, dark when the lights are off. It is approximate: the controller's own animation isn't known in detail.
-  - what is showing, and whether the lights are **On schedule** or **On**. While On, a countdown of the time left and what the schedules do after that.
-  - **On schedule** and **On**. **On** asks how long: 30 minutes, 1, 2 or 4 hours, until the schedule changes, or until you change it. It starts with the pattern or effect you picked, if any. A timed choice runs its full length, even past a schedule's own on or off time.
-  - **?** opens help. A short walkthrough shows the first time each Home Assistant user opens the page, and help can show it again.
+  - **Off**, **Manual** and **Schedule**.
+    - **Off** turns the lights off and pauses the schedules, for example while you're away, until you select Manual or Schedule.
+    - **Manual** asks how long: 30 minutes, 1, 2 or 4 hours, until the schedule changes, or until you change it. It starts with the scene or effect you picked, if any. A timed choice runs its full length, even past a schedule's own on or off time.
+    - **Schedule** hands the lights back to the schedules.
+  - The tabs: **Live**, **Effects**, **Music**, **Scenes**, **Schedule** and **Device**.
+  - **⋮** has **Help**, which can start the walkthrough again, and links to the Device tab and to the integration. A short walkthrough shows the first time each Home Assistant user opens the page.
+  - A line under the tabs says what is running: the schedule, a Manual change with a countdown of the time left, music, the lights being off, or a change made in the Trimlight app, with a button to the schedule or music, or back to the schedule.
   - If Home Assistant has been updated since the page was opened, a note at the top says to reload it.
-  - Leaving the page while the lights are still On, after you switched them from On schedule, asks first: back to schedule, leave them On, or stay. Closing the tab gets the browser's own question, and the browser's back button a reminder afterwards with **Back to schedule**.
-- **Schedules**, where the page opens, unless the lights are On; then it opens on the pattern or effect that is showing:
-  - Views: **Year** (12 small months, coloured like each schedule's pattern), **Month** (multi-day bars) and **List**. The list shows each schedule under its holiday, or its dates when it doesn't follow one, with its times, effect and any notes, such as the years a holiday schedule skips.
-  - Click a day to open its schedule, or to add one starting that day. The editor opens at the side. A new schedule starts at sunset and ends at midnight.
+  - Leaving the page while the lights are on Manual, after you switched them from Schedule, asks first: back to schedule, leave them on, or stay. Closing the tab gets the browser's own question, and the browser's back button a reminder afterwards with **Back to schedule**.
+- **The preview** shows the house at night with the lights as they are now, dark when they are off. Drag it to turn the house, or use **Front** and **Back**. It is approximate: the controller's own animation isn't known in detail. The pencil changes the house (see [Your own house in the preview](#your-own-house-in-the-preview)).
+- **Live**, where the page opens: the preview, what is showing, and its brightness, speed and segment size, with **Browse effects**, lightning or snow, **Save as scene** and **Apply to lights**. Below: this month's and the coming scenes, tonight's schedule, and the controller's Home Assistant entities; select one to open its details.
+- **Effects**: all 180 built-in effects.
+  - Search, filter by motion (snake, wave, comet…) or colour, and star favourites; favourites are kept in Home Assistant.
+  - Tapping one picks it, and shows it on the lights while they are on Manual. Speed, length, brightness and direction sit beside it. **Save as scene** puts it in the controller's library so schedules can use it. The controller saves whatever is showing, so saving shows the effect; lights that were on Schedule go back to it afterwards.
+- **Music**: the 18 music effects, with colour, length and sensitivity, driven by the controller's own audio (AUX) input or by a speaker playing music through Home Assistant.
+- **Scenes**: the patterns and effects saved on the controller.
+  - Search, filter by this month, scheduled or not scheduled, and see them by the month their schedule runs. A pattern on the lights that isn't saved is offered for saving.
+  - Tapping a pattern opens it. While the lights are on Manual, it also shows on the lights straight away and your edits show live; while they are on Schedule, **Show on lights** or **Manual** shows it.
+  - Colours are tiles, with dot counts, a palette, any custom colour, and "no colour" for unlit dots. Drag a tile to move it along the lights, or drag a palette colour onto a tile to change it; on a phone, drag by the colour circle.
+  - Also here: animation, speed, brightness, lightning or snow, **New scene**, **Save**, rename and delete.
+  - Lightning and snow belong to a saved effect, so they only show when the controller plays that effect from its memory. Tapping a saved pattern plays it that way, and so does turning one on with Manual. Live edits are sent as a preview, which shows without its lightning or snow.
+- **Schedule**:
+  - **Daily schedules**: both daily schedules; select one to change it, with a 24-hour bar showing when it is on.
+  - **Combined effect**: the saved effects it plays in turn, the minutes each plays, and a one-cycle timeline.
+  - Views: **Year** (each schedule as a bar across the year, coloured like its scene), **Month** (multi-day bars) and **List**. The list shows each schedule under its holiday, or its dates when it doesn't follow one, with its times, effect and any notes, such as the years a holiday schedule skips.
+  - Select a schedule to change it, or a day in the Month view to open its schedule or add one starting that day. **Add schedule** adds one too. The editor opens at the side. A new schedule starts at sunset and ends at midnight.
   - On and off times can be clock times or follow sunset or sunrise, with an offset before or after. Times, dates and offsets use Home Assistant's own time, date and offset controls.
   - **All day** runs a schedule from midnight at the start of its first date to midnight at the end of its last date. The controller stores it as 00:00 to 23:59, as the Trimlight app does, so the lights are off for the last minute of each day. Home Assistant's calendar shows these as all-day events.
   - Dates can be the same every year, or follow a holiday such as Easter or Thanksgiving. The editor previews the coming three years and flags any that would overlap another schedule. Dates that are the same every year can't overlap another schedule, since the controller allows one schedule per date; the editor says which schedule is in the way and keeps Save off until the dates are clear.
-- **Patterns**: create, edit and save patterns.
-  - Saved patterns are listed down the side; nothing is picked when the page opens. Tapping one opens it. While the lights are On, it also shows on the roof straight away and your edits show live; while they are On schedule, it waits for **On**. A pattern on the roof that isn't saved is listed as "Unsaved pattern on the roof".
-  - Colours are tiles, with dot counts, a palette, any custom colour, and "no colour" for unlit dots. Drag a tile to move it along the lights, or drag a palette colour onto a tile to change it; on a phone, drag by the colour circle.
-  - Also here: speed, brightness, lightning or snow, Save or Save as new, Rename and Delete.
-  - Lightning and snow belong to a saved effect, so they only show when the controller plays that effect from its memory. Tapping a saved pattern plays it that way, and so does turning one on while On. Live edits are sent as a preview, which shows without its lightning or snow.
-- **Effects**: all 180 built-in effects.
-  - Search, filter by motion (snake, wave, comet…) or colour, and star favourites; favourites are kept in Home Assistant.
-  - Tapping one picks it, and shows it on the lights while they are On. Speed, length, brightness and direction sit beside it, and **Save** puts it in the controller's library so schedules can use it. The controller saves whatever is showing, so saving shows the effect; lights that were on schedule go back to it afterwards.
-- **Combined effect**: the saved effects it plays in turn, the minutes each plays, and a one-cycle timeline.
-- **Music**: the 18 music effects, with colour, length and sensitivity, driven by the controller's own audio (AUX) input or by a speaker playing music through Home Assistant.
-- **Daily**: both daily schedules, with a 24-hour bar showing when each is on.
-- **Settings**:
-  - **Disable the lights** turns them off and pauses the schedules, for example while you're away, until you enable them again.
-  - **Changes from the phone app and automations**: how long those last, since they can't ask.
+- **Device**:
+  - The controllers, and this controller's Home Assistant entities.
+  - The controller's name (the name the phone app shows).
   - **LED setup**, for when lights are added or replaced. Every change here is a trial: the lights switch to Manual, and the change is undone after a minute unless you tap **Keep**. **Undo** puts it back straight away. Either way, the effect and mode from before come back.
     - **Test colours**: red, green, blue, white, or blocks of all four, on every light.
     - **LED chip**: tap a chip type to try it. Flickering or random colours mean the chip type is wrong.
     - **Colour order**: tap one to try it, or use **Find the right order**: it shows red, then green, and asks what colour you see each time. It works out the order from your two answers, then asks you to check it.
     - **Ports**: each output's first and last dot, and whether it is used. **Try** sends all four.
-  - **Controller**: rename it (the name the phone app shows), plus the integration version and the controller's address, firmware and clock, and **Change the address**, which opens the integration, where **⋮ → Reconfigure** changes it.
-  - **Backup**: when Home Assistant's copy of the controller's setup was last updated, **Download a backup**, and **Restore from a file…**, which shows what the file would change before copying it onto the controller.
+  - The controller's clock, firmware and address, the integration version, and **Change the address**, which opens the integration, where **⋮ → Reconfigure** changes it.
+  - **Backup**: when Home Assistant's copy of the controller's setup was last updated, **Download a backup**, and **Restore from a file…**, which asks before copying the file onto the controller.
+  - **House preview**: the house the preview shows.
+  - **Changes from the phone app and automations**: how long those last, since they can't ask.
 
 With more than one controller, a picker appears in the header. On a phone, the menu button at the top left opens the sidebar.
+
+### Your own house in the preview
+
+The preview shows a plain house. To see your lights on your own house, upload a 3D model of it on the Device tab, under **House preview**. Each controller has its own. Only administrators can upload or remove one.
+
+The model needs to be:
+
+- a `.glb` file, up to 50 MB.
+- life-size in metres, with the front of the house facing forward.
+- drawn with a line along each run of lights, named after the port it's plugged into: `port 1`, `port 2` and so on.
+
+The preview shows the house at night. Materials named `wall`, `roof`, `trim`, `glass`, `lamp` or `drive` get the plain house's night colours; other materials are darkened.
+
+There are two ways to make one.
+
+#### With an AI assistant
+
+Paste this into an AI assistant that can make files or web pages, and attach photos of the front and back of your house:
+
+```text
+Please make a 3D model of my house for the Trimlight page in Home Assistant, which shows my roofline lights on it. I've attached photos of the front and back.
+
+Give me a .glb file. If you can't make files, make one web page that builds the model with three.js and has a "Download .glb" button that saves it with three.js's GLTFExporter (binary: true).
+
+The model must follow these rules:
+- glTF 2.0 binary (.glb), under 50 MB.
+- Life-size in metres, Y up, the ground at y = 0, and the front of the house facing +Z. Left and right always mean as seen from the street.
+- Simple shapes are enough: walls, roofs, windows, doors, the garage door, the porch and the driveway. No textures.
+- Name the materials: wall, roof, trim (doors, garage door, fascia), glass (windows), lamp (outdoor lights) and drive (driveway and paths).
+- For each run of lights, add a line (a three.js Line, or a mesh with LINE_STRIP mode) along the roof edge where the lights are, 5 cm out from the edge so the roof doesn't hide it. Name it after the controller port the lights are plugged into: "port 1", "port 2" and so on. Put its points in the order the lights run, starting where the strip starts. A line can turn corners, for example up one side of a gable and down the other. Only when the lights jump to an edge that isn't connected, add another line named "port 1 b", "port 1 c" and so on, in order.
+
+Before you start, ask me what you need: the size of the house (width, depth, number of floors), the roof shapes, which roof edges have lights, which port each run is on, and where each run starts.
+```
+
+Then upload the `.glb` file it gives you.
+
+#### With Blender
+
+1. Build or import your house. Blender works in metres; keep it life-size.
+2. Turn it so the front of the house faces you in Blender's Front view.
+3. For each run of lights, make an object with just that edge:
+   - Select the house, press Tab, and select the roof edges where the lights are.
+   - Press Shift+D, then right-click to leave the copy in place, then P → **Selection**.
+   - Press Tab again, and in the Outliner, rename the new object `port 1` (or the port it's plugged into).
+   - Where the house has no edge to copy, draw one: **Add → Mesh → Plane**, Tab, A, M → **At Center**, then Ctrl+right-click along the roof to add points.
+4. **File → Export → glTF 2.0**. Choose **glTF Binary (.glb)**, and under **Data → Mesh**, turn on **Loose Edges**.
+
+Lights on a copied edge may run either way in the preview; on a drawn one, they run in the order you drew it.
 
 ## Example dashboard
 
@@ -350,6 +407,6 @@ logger:
 
 - **Client and protocol**: `python -m unittest discover -s tests` (no dependencies).
 - **Home Assistant integration**: `pip install pytest-homeassistant-custom-component holidays numpy`, then `pytest` from this folder. Run the client tests separately: Home Assistant's test plugin blocks the local socket they use.
-- **Page**: open `tests/card/harness.html#test` in a browser. It clicks through every tab of the page against a simulated Home Assistant, and lists PASS/FAIL lines.
-  - `#page-schedules` (or `patterns`, `daily`, `combined`) shows a tab.
-  - Add `-narrow` for the phone layout.
+- **Page**: open `tests/panel/harness.html#test` in a browser. It clicks through every tab of the page against a simulated Home Assistant, and lists PASS/FAIL lines.
+  - `#page-schedule` (or `live`, `effects`, `music`, `scenes`, `device`) shows a tab.
+  - Add `-dark` for the dark theme and `-narrow` for the phone layout.

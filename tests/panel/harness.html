@@ -1,0 +1,28 @@
+<!doctype html>
+<!--
+  Renders the Trimlight page with a simulated Home Assistant, outside Home Assistant.
+    harness.html#test                       clicks through the page and writes PASS/FAIL lines into #results
+    harness.html#page-<tab>[-dark][-narrow] shows the page on a tab (live, effects, music, scenes, drag, schedule, month, list, drawer, allday, clash, saving, holiday, daily, combined, device, device-test)
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trimlight page harness</title>
+<style>
+  body { margin: 0; font-family: Roboto, system-ui, sans-serif; }
+  body.light { --primary-background-color: #FAFAFA; --card-background-color: #FFFFFF; --sidebar-background-color: #FFFFFF; --divider-color: #E0E0E0; --outline-color: #C4C4C4;
+    --secondary-background-color: #EEEEEE; --primary-text-color: #212121; --secondary-text-color: #666666; --primary-color: #03A9F4; --success-color: #43A047; --disabled-text-color: #9E9E9E; --error-color: #DB4437; }
+  body.dark { --primary-background-color: #111111; --card-background-color: #1C1C1C; --sidebar-background-color: #1C1C1C; --divider-color: #2F2F2F; --outline-color: #474747;
+    --secondary-background-color: #2A2A2A; --primary-text-color: #E1E1E1; --secondary-text-color: #A0A0A0; --primary-color: #03A9F4; --success-color: #66BB6A; --disabled-text-color: #7A7A7A; --error-color: #DB4437; }
+  #results:empty { display: none; }
+  #results { white-space: pre-wrap; font: 12px monospace; margin: 16px; }
+</style>
+<script src="../../custom_components/trimlight_local/frontend/trimlight-panel.js"></script>
+</head>
+<body class="light">
+<div id="page"></div>
+<pre id="results"></pre>
+<script src="harness.js"></script>
+</body>
+</html>

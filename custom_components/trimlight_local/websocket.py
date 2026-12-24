@@ -1,4 +1,4 @@
-"""The data the Trimlight page and card read: saved effects with their colours, schedules, the combined effect and the mode."""
+"""The data the Trimlight page reads: saved effects with their colours, schedules, the combined effect and the mode."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.const import CONF_HOST, SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
 
 from .backup import differences, read_backup
+from .house import entry_id_of, house_info
 from .repairs import has_repair, unreachable_since
 from .const import COMBINED_EFFECT_NAME, DATA_VERSION, DOMAIN, MUSIC_EFFECTS, PATTERN_MODES, REPEATS
 from .control import HOLD_CHOICES
@@ -59,6 +60,17 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_hold_minutes)
     websocket_api.async_register_command(hass, ws_hold_for)
     websocket_api.async_register_command(hass, ws_music_follow)
+    websocket_api.async_register_command(hass, ws_house)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/house", vol.Required("entity_id"): cv.entity_id})
+@websocket_api.async_response
+async def ws_house(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The controller's uploaded house model for the page's 3D preview, or None for the plain house."""
+    if (entry_id := entry_id_of(hass, msg["entity_id"])) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, f"{msg['entity_id']} is not a Trimlight light")
+        return
+    connection.send_result(msg["id"], await hass.async_add_executor_job(house_info, hass, entry_id))
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/state", vol.Required("entity_id"): cv.entity_id})
@@ -402,7 +414,7 @@ def _look(category: int, mode: int, segments: bytes, pixel_len: int, reverse: bo
 
 
 def _device(coordinator: TrimlightCoordinator) -> dict[str, Any]:
-    """The installer settings and versions the Settings tab shows."""
+    """The installer settings and versions the Device tab shows."""
     data = coordinator.data
     firmware = coordinator.client.firmware
     mask = data.port_mask

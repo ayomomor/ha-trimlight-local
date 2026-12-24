@@ -513,6 +513,12 @@ async def test_config_flow_reports_a_busy_controller(hass: HomeAssistant, contro
     phone.close()
 
 
+def glb(text: bytes) -> bytes:
+    """A binary glTF file holding just this JSON."""
+    text += b" " * (-len(text) % 4)
+    return b"glTF" + (2).to_bytes(4, "little") + (20 + len(text)).to_bytes(4, "little") + len(text).to_bytes(4, "little") + b"JSON" + text
+
+
 async def test_page_data_and_file(hass: HomeAssistant, controller, hass_ws_client, hass_client) -> None:
     use_fixture(controller, "sync_reply.hex")
     entry = await setup_entry(hass)
@@ -556,10 +562,32 @@ async def test_page_data_and_file(hass: HomeAssistant, controller, hass_ws_clien
     await ws.send_json({"id": 3, "type": f"{DOMAIN}/state", "entity_id": "light.not_trimlight"})
     assert (await ws.receive_json())["error"]["code"] == "not_found"
 
-    response = await (await hass_client()).get("/trimlight_local/trimlight-ui.js")
+    client = await hass_client()
+    response = await client.get("/trimlight_local/trimlight-panel.js")
     assert response.status == 200
     text = await response.text()
     assert 'customElements.define("trimlight-panel", TrimlightPanel)' in text and "trimlight-pattern-card" not in text
+    response = await client.get("/trimlight_local/trimlight-house3d.js")
+    assert response.status == 200 and "export function createHouse3d" in await response.text()
+    response = await client.get("/trimlight_local/three-0.171.0/three.module.min.js")
+    assert response.status == 200
+
+    await ws.send_json({"id": 4, "type": f"{DOMAIN}/house", "entity_id": LIGHT})
+    assert (await ws.receive_json())["result"] is None
+    assert (await client.get(f"/api/{DOMAIN}/house/{LIGHT}")).status == 404
+    model = glb(b'{"asset":{"version":"2.0"}}')
+    response = await client.post(f"/api/{DOMAIN}/house/{LIGHT}?name=My House.glb", data=model, headers={"Content-Type": "model/gltf-binary"})
+    assert response.status == 200 and (await response.json())["name"] == "My House.glb"
+    await ws.send_json({"id": 5, "type": f"{DOMAIN}/house", "entity_id": LIGHT})
+    info = (await ws.receive_json())["result"]
+    assert (info["name"], info["size"]) == ("My House.glb", len(model)) and info["uploaded"]
+    response = await client.get(f"/api/{DOMAIN}/house/{LIGHT}")
+    assert response.status == 200 and await response.read() == model and response.headers["Content-Type"] == "model/gltf-binary"
+    assert (await client.post(f"/api/{DOMAIN}/house/{LIGHT}", data=b"not a model")).status == 400
+    assert (await client.post(f"/api/{DOMAIN}/house/light.not_trimlight", data=model)).status == 404
+    assert (await client.delete(f"/api/{DOMAIN}/house/{LIGHT}")).status == 200
+    await ws.send_json({"id": 6, "type": f"{DOMAIN}/house", "entity_id": LIGHT})
+    assert (await ws.receive_json())["result"] is None
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -572,7 +600,7 @@ async def test_sidebar_page_is_registered(hass: HomeAssistant, controller) -> No
         entry = await setup_entry(hass)
     kwargs = register.call_args.kwargs
     assert (kwargs["frontend_url_path"], kwargs["webcomponent_name"], kwargs["sidebar_title"]) == ("trimlight", "trimlight-panel", "Trimlight")
-    assert kwargs["module_url"].startswith("/trimlight_local/trimlight-ui.js?v=")
+    assert kwargs["module_url"].startswith("/trimlight_local/trimlight-panel.js?v=")
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -1189,10 +1217,14 @@ async def test_removing_the_integration_deletes_what_it_kept(hass: HomeAssistant
     await settle(hass)
     kept = [f"{DOMAIN}.{entry.entry_id}.{name}" for name in ("page", "sun", "holidays", "backup")]
     assert all(key in hass_storage for key in kept)
+    house = Path(hass.config.path(DOMAIN, f"house-{entry.entry_id}.glb"))
+    await hass.async_add_executor_job(partial(house.parent.mkdir, exist_ok=True))
+    await hass.async_add_executor_job(house.write_bytes, glb(b"{}"))
     with patch("custom_components.trimlight_local.persistent_notification.async_dismiss") as dismiss:
         await hass.config_entries.async_remove(entry.entry_id)
         await hass.async_block_till_done()
     assert not any(key in hass_storage for key in kept)
+    assert not await hass.async_add_executor_job(house.exists)
     assert {c.args[1] for c in dismiss.call_args_list} == {f"{DOMAIN}_sun_{entry.entry_id}_calendar_9", f"{DOMAIN}_moved_{entry.entry_id}", f"{DOMAIN}_contents_{entry.entry_id}"}
 
 
