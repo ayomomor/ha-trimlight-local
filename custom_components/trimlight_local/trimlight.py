@@ -264,6 +264,7 @@ MAX_SEGMENT_DOTS = 90
 V2_MCU_VERSION = 19
 MAX_LIBRARY_EFFECTS = 60
 MAX_CALENDAR_SCHEDULES = 60
+CALENDAR_SCHEDULE_LEN = 10
 DAILY_SCHEDULE_COUNT = 2
 # Schedules and the combined effect's own entries refer to the combined effect by this effect id.
 COMBINED_EFFECT_ID = 200
@@ -444,6 +445,9 @@ class SyncState:
     overlays: tuple[Overlay, ...]
     time_sync_auto: bool | None
     clock: datetime | None
+    # The counts the controller gave, which can be higher than the number of entries it sent.
+    stated_library_count: int | None
+    stated_calendar_count: int | None
     raw: bytes
 
     @classmethod
@@ -452,24 +456,21 @@ class SyncState:
             raise TrimlightError("Empty sync reply")
         mcu_version = int.from_bytes(data[MCU_VERSION_OFFSET : MCU_VERSION_OFFSET + 2], "big") if len(data) >= MCU_VERSION_OFFSET + 2 else None
         v2 = mcu_version is None or mcu_version >= V2_MCU_VERSION
-        fields: dict = {"library": (), "combined": None, "calendar": (), "daily": (), "current_effect": None, "music": None, "port_mask": None, "overlays": (), "time_sync_auto": None, "clock": None}
+        fields: dict = {"library": (), "combined": None, "calendar": (), "daily": (), "current_effect": None, "music": None, "port_mask": None, "overlays": (), "time_sync_auto": None, "clock": None, "stated_library_count": None, "stated_calendar_count": None}
+        actual_counts = _find_actual_counts(data, v2)
         reader = _Reader(data, LIBRARY_COUNT_OFFSET)
         try:
-            fields["library"] = tuple(_read_library_effect(reader, v2) for _ in range(reader.byte()))
+            library_count = fields["stated_library_count"] = reader.byte()
+            if actual_counts is not None:
+                library_count = actual_counts[0]
+            fields["library"] = tuple(_read_library_effect(reader, v2) for _ in range(library_count))
             ids = reader.take(reader.byte())
             fields["combined"] = CombinedEffect(tuple(ids), reader.byte())
-            fields["calendar"] = tuple(_read_calendar_schedule(reader) for _ in range(reader.byte()))
-            fields["daily"] = tuple(_read_daily_schedule(reader) for _ in range(DAILY_SCHEDULE_COUNT))
-            fields["current_effect"] = _read_current_effect(reader, v2)
-            source, red, green, blue, length, fields["port_mask"] = reader.take(6)
-            sensitivity = data[MUSIC_SENSITIVITY_OFFSET] if len(data) > MUSIC_SENSITIVITY_OFFSET else None
-            fields["music"] = MusicSettings(source, (red, green, blue), length, sensitivity)
-            # Older firmware's lightning setting: a list of saved-effect ids, superseded by the overlay list.
-            legacy_lightning = [i for i in reader.take(reader.byte()) if i != 0xFF]
-            overlays = [Overlay(*reader.take(2)) for _ in range(reader.byte())]
-            fields["overlays"] = tuple(overlays or (Overlay(OverlayKind.LIGHTNING, i) for i in legacy_lightning))
-            fields["time_sync_auto"] = reader.byte() == 0
-            fields["clock"] = _read_clock(reader.take(6))
+            calendar_count = fields["stated_calendar_count"] = reader.byte()
+            if actual_counts is not None:
+                calendar_count = actual_counts[1]
+            fields["calendar"] = tuple(_read_calendar_schedule(reader) for _ in range(calendar_count))
+            _read_after_calendar(reader, v2, fields)
         except _Truncated:
             _LOGGER.debug("Sync reply ends at %d bytes, before every field was read", len(data))
         except _Unrecognised as err:
@@ -516,6 +517,63 @@ class _Reader:
         return self.take(1)[0]
 
 
+def _read_after_calendar(reader: _Reader, v2: bool, fields: dict) -> None:
+    """Read everything that follows the calendar into `fields`, which keeps what was read if the reply ends early."""
+    fields["daily"] = tuple(_read_daily_schedule(reader) for _ in range(DAILY_SCHEDULE_COUNT))
+    fields["current_effect"] = _read_current_effect(reader, v2)
+    source, red, green, blue, length, fields["port_mask"] = reader.take(6)
+    sensitivity = reader.data[MUSIC_SENSITIVITY_OFFSET] if len(reader.data) > MUSIC_SENSITIVITY_OFFSET else None
+    fields["music"] = MusicSettings(source, (red, green, blue), length, sensitivity)
+    # Older firmware's lightning setting: a list of saved-effect ids, superseded by the overlay list.
+    legacy_lightning = [i for i in reader.take(reader.byte()) if i != 0xFF]
+    overlays = [Overlay(*reader.take(2)) for _ in range(reader.byte())]
+    fields["overlays"] = tuple(overlays or (Overlay(OverlayKind.LIGHTNING, i) for i in legacy_lightning))
+    fields["time_sync_auto"] = reader.byte() == 0
+    fields["clock"] = _read_clock(reader.take(6))
+
+
+def _find_actual_counts(data: bytes, v2: bool) -> tuple[int, int] | None:
+    """How many saved effects and calendar schedules the reply really holds, or None when no counts fit.
+
+    Seen on a controller: both stated counts can be higher than the number of entries sent. The stated counts are tried
+    first, then lower ones, until the rest of the reply reads through a valid clock with only the last byte left over.
+    For lower counts that byte must also be the clock's weekday (0 on a Sunday), so that a chance fit is not taken for real.
+    """
+    # Where the library would end if it held 0, 1, 2... effects, up to the stated count.
+    library_ends = [LIBRARY_COUNT_OFFSET + 1]
+    reader = _Reader(data, LIBRARY_COUNT_OFFSET)
+    try:
+        stated_library_count = reader.byte()
+        for _ in range(stated_library_count):
+            _read_library_effect(reader, v2)
+            library_ends.append(reader.pos)
+    except (_Truncated, _Unrecognised):
+        pass  # Read past the last real effect; the ends found so far are the ones to try.
+
+    for library_count in range(len(library_ends) - 1, -1, -1):
+        reader = _Reader(data, library_ends[library_count])
+        try:
+            reader.take(reader.byte() + 1)  # The combined effect's ids and interval.
+            stated_calendar_count = reader.byte()
+        except _Truncated:
+            continue
+        for calendar_count in range(stated_calendar_count, -1, -1):
+            tail_reader = _Reader(data, reader.pos + calendar_count * CALENDAR_SCHEDULE_LEN)
+            tail_fields: dict = {}
+            try:
+                _read_after_calendar(tail_reader, v2, tail_fields)
+            except _Truncated:
+                continue
+            clock = tail_fields["clock"]
+            if clock is not None and len(data) - tail_reader.pos == 1:
+                if (library_count, calendar_count) != (stated_library_count, stated_calendar_count):
+                    if data[-1] != clock.isoweekday() % 7:
+                        continue
+                    _LOGGER.debug("Sync reply states %d saved effects and %d calendar schedules but holds %d and %d", stated_library_count, stated_calendar_count, library_count, calendar_count)
+                return library_count, calendar_count
+    return None
+
+
 def _parse_ports(data: bytes) -> tuple[tuple[int, int], ...]:
     if len(data) < 3 + 4 * PORT_COUNT:
         return ()
@@ -547,7 +605,7 @@ def _read_current_effect(reader: _Reader, v2: bool) -> CurrentEffect:
 
 
 def _read_calendar_schedule(reader: _Reader) -> CalendarSchedule:
-    sid, effect_id, start_month, start_day, end_month, end_day, on_h, on_m, off_h, off_m = reader.take(10)
+    sid, effect_id, start_month, start_day, end_month, end_day, on_h, on_m, off_h, off_m = reader.take(CALENDAR_SCHEDULE_LEN)
     return CalendarSchedule(sid, effect_id, (start_month, start_day), (end_month, end_day), _time(on_h, on_m), _time(off_h, off_m))
 
 

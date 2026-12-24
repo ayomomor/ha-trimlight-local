@@ -237,6 +237,8 @@ On the test controller the reply was 3,417 bytes. Its blocks:
 - there were 11 calendar entries;
 - the tail was `02 ff 00 00 46 0f 00 00 00 1a 0b 08 13 32 2d 00`: AUX input, red, length 70, all ports on, no overlays, auto time, 2026-11-08 19:50:45.
 
+**The two counts can be too high.** On another controller (2026-12-19, same firmware versions) the reply stated 24 saved effects and 6 calendar entries, but held 23 and 3. The other blocks followed straight after the entries really sent. Why is not known. To read such a reply, step the counts down until the rest of it reads through a valid clock with exactly 1 byte left over, and that byte is the clock's weekday (0 on a Sunday to 6 on a Saturday; it matched in all five captured replies).
+
 The current effect is what manual mode shows:
 - **Length:** 6 bytes, plus 150 for a custom pattern, except during music: then it is only `03 | music effect`, 2 bytes (seen on the controller).
 - **Category 1** is built-in, `mode` 0..179.

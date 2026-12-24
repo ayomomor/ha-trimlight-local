@@ -59,6 +59,12 @@ def effect_index(value: str) -> int:
     return matches[0]
 
 
+def count_text(count: int, stated_count: int | None) -> str:
+    if stated_count is None or stated_count == count:
+        return str(count)
+    return f"{count}, but the controller states {stated_count}"
+
+
 def print_state(client: TrimlightClient) -> None:
     state = client.state
     assert state is not None
@@ -73,7 +79,7 @@ def print_state(client: TrimlightClient) -> None:
         print(f"firmware:      {client.firmware.version} (module {client.firmware.module_version}, MCU {mcu:#06x})" if mcu is not None else f"firmware:      {client.firmware.version}")
     print(f"clock:         {state.clock}")
     names = {e.id: e.name for e in state.library} | {COMBINED_EFFECT_ID: "Combined effect"}
-    print(f"saved effects ({len(state.library)}):")
+    print(f"saved effects ({count_text(len(state.library), state.stated_library_count)}):")
     for effect in state.library:
         kind = "pattern" if effect.category == CATEGORY_CUSTOM else "built-in" if effect.category == CATEGORY_BUILTIN else f"category {effect.category}"
         print(f"  {effect.id:3d}  {effect.name:25}  {kind:8} mode={effect.mode:3d} speed={effect.speed:3d} brightness={effect.brightness:3d}")
@@ -81,7 +87,7 @@ def print_state(client: TrimlightClient) -> None:
         print(f"combined effect: {', '.join(names.get(i, str(i)) for i in state.combined.effect_ids)}, {state.combined.interval} min each")
     for overlay in state.overlays:
         print(f"overlay:       {OverlayKind(overlay.kind).name.lower() if overlay.kind in OverlayKind._value2member_map_ else overlay.kind} on {names.get(overlay.effect_id, overlay.effect_id)}")
-    print(f"calendar schedules ({len(state.calendar)}):")
+    print(f"calendar schedules ({count_text(len(state.calendar), state.stated_calendar_count)}):")
     for s in state.calendar:
         print(f"  {s.id:3d}  {s.start[0]:02d}-{s.start[1]:02d} to {s.end[0]:02d}-{s.end[1]:02d}  {s.on_time:%H:%M}-{s.off_time:%H:%M}  {names.get(s.effect_id, s.effect_id)}")
     for i, d in enumerate(state.daily, 1):
