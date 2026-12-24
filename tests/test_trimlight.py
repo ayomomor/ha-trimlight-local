@@ -169,6 +169,7 @@ class EncodingTests(unittest.TestCase):
         data = bytes.fromhex((Path(__file__).parent / "fixtures" / "sync_reply_high_counts.hex").read_text().strip())
         self.assertEqual((data[22], data[4213]), (24, 6))
         state = trimlight.SyncState.from_data(data)
+        self.assertEqual((state.stated_library_count, state.stated_calendar_count), (24, 6))
         self.assertEqual([e.id for e in state.library], [1, *range(3, 25)])
         self.assertEqual(state.combined, trimlight.CombinedEffect((1, 6), 5))
         self.assertEqual([s.id for s in state.calendar], [1, 2, 3])
@@ -190,7 +191,9 @@ class EncodingTests(unittest.TestCase):
                     high[22] += extra_effects
                     high[calendar_count_at] += extra_schedules
                     state = trimlight.SyncState.from_data(bytes(high))
-                    self.assertEqual(dataclasses.replace(state, raw=data), expected)
+                    self.assertEqual((state.stated_library_count, state.stated_calendar_count), (len(expected.library) + extra_effects, len(expected.calendar) + extra_schedules))
+                    right_counts = {"stated_library_count": len(expected.library), "stated_calendar_count": len(expected.calendar)}
+                    self.assertEqual(dataclasses.replace(state, raw=data, **right_counts), expected)
 
     def test_lower_counts_need_the_right_weekday(self):
         fixtures = Path(__file__).parent / "fixtures"

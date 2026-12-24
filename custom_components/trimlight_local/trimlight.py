@@ -445,6 +445,9 @@ class SyncState:
     overlays: tuple[Overlay, ...]
     time_sync_auto: bool | None
     clock: datetime | None
+    # The counts the controller gave, which can be higher than the number of entries it sent.
+    stated_library_count: int | None
+    stated_calendar_count: int | None
     raw: bytes
 
     @classmethod
@@ -453,17 +456,17 @@ class SyncState:
             raise TrimlightError("Empty sync reply")
         mcu_version = int.from_bytes(data[MCU_VERSION_OFFSET : MCU_VERSION_OFFSET + 2], "big") if len(data) >= MCU_VERSION_OFFSET + 2 else None
         v2 = mcu_version is None or mcu_version >= V2_MCU_VERSION
-        fields: dict = {"library": (), "combined": None, "calendar": (), "daily": (), "current_effect": None, "music": None, "port_mask": None, "overlays": (), "time_sync_auto": None, "clock": None}
+        fields: dict = {"library": (), "combined": None, "calendar": (), "daily": (), "current_effect": None, "music": None, "port_mask": None, "overlays": (), "time_sync_auto": None, "clock": None, "stated_library_count": None, "stated_calendar_count": None}
         actual_counts = _find_actual_counts(data, v2)
         reader = _Reader(data, LIBRARY_COUNT_OFFSET)
         try:
-            library_count = reader.byte()
+            library_count = fields["stated_library_count"] = reader.byte()
             if actual_counts is not None:
                 library_count = actual_counts[0]
             fields["library"] = tuple(_read_library_effect(reader, v2) for _ in range(library_count))
             ids = reader.take(reader.byte())
             fields["combined"] = CombinedEffect(tuple(ids), reader.byte())
-            calendar_count = reader.byte()
+            calendar_count = fields["stated_calendar_count"] = reader.byte()
             if actual_counts is not None:
                 calendar_count = actual_counts[1]
             fields["calendar"] = tuple(_read_calendar_schedule(reader) for _ in range(calendar_count))
