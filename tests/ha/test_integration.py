@@ -397,6 +397,43 @@ async def test_schedules_calendar(hass: HomeAssistant, controller) -> None:
     await hass.async_block_till_done()
 
 
+async def test_replacing_the_schedules_that_have_the_dates(hass: HomeAssistant, controller) -> None:
+    await hass.config.async_set_time_zone("America/Chicago")
+    use_fixture(controller, "sync_reply.hex")
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data
+
+    def calendar() -> dict:
+        return {s.id: (s.effect_id, s.start, s.end) for s in coordinator.data.calendar}
+
+    async def add(**data) -> None:
+        with patch("custom_components.trimlight_local.coordinator.now", return_value=local(2026, 11, 10, 10, 0)):
+            await call(hass, "set_schedule", {"on_time": "18:00", "off_time": "23:00", **data}, entity_id=CALENDAR)
+
+    # Dates inside Christmas (schedule 6, Dec 1-27) split it in two; the second part keeps its effect and times.
+    await add(effect="HALLOWEEN", start_date="2026-12-20", end_date="2026-12-22", replace=True)
+    on_controller = calendar()
+    assert (on_controller[6], on_controller[9], on_controller[13]) == ((9, (12, 1), (12, 19)), (9, (12, 23), (12, 27)), (7, (12, 20), (12, 22)))
+    assert next(s for s in coordinator.data.calendar if s.id == 9).on_time.strftime("%H:%M") == "16:22"
+
+    # Dates that cover all of Post Christmas (schedule 8, Dec 28-31) delete it, and shorten the second part of Christmas.
+    await add(effect="Simple", start_date="2026-12-24", end_date="2026-12-31", replace=True)
+    on_controller = calendar()
+    assert (on_controller[9], on_controller[8]) == ((9, (12, 23), (12, 23)), (10, (12, 24), (12, 31)))
+
+    # A holiday schedule in the way waits for a year its nights are free.
+    await add(schedule_id=10, effect="Simple", holiday="thanksgiving", holiday_start_offset=-2, holiday_end_offset=4)
+    with pytest.raises(ServiceValidationError, match="Schedule 10"):
+        await add(effect="THANKSGIVING", start_date="2026-11-27", end_date="2026-11-30")
+    await add(effect="THANKSGIVING", start_date="2026-11-27", end_date="2026-11-30", replace=True)
+    assert calendar()[10] == (8, (11, 27), (11, 30))
+    assert 10 not in coordinator.holidays.calendar
+    assert [w.rule.holiday for w in coordinator.holidays.waiting.values()] == ["thanksgiving"]
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_change_read_back_through_controller_silence(hass: HomeAssistant, controller) -> None:
     use_fixture(controller, "sync_reply.hex")
     controller.silent_after = {Sub.ADD_CALENDAR_SCHEDULE: 1.0}

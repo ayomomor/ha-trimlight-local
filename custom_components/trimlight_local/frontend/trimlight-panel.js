@@ -4,7 +4,7 @@
  */
 
 const DOMAIN = "trimlight_local";
-const PAGE_VERSION = "0.6.0";
+const PAGE_VERSION = "0.6.1";
 // The phone app's colour swatches, in its order. null is its "no colour" swatch, which leaves those dots unlit.
 const PALETTE = ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#7800ff", "#ff2600", "#ffffff", "#dc6414", "#ff0078", "#00ffff", "#000000", null];
 const NEW_PATTERN = { mode: "static", speed: 128, brightness: 255, colors: [{ color: "#ff0000", dots: 5 }] };
@@ -216,41 +216,202 @@ function aroundText(name, from, to) {
   return `${from} to ${days(to)} after ${name}`;
 }
 
-/* An approximate animation of the controller's modes; the controller's own rendering isn't known in detail. */
-function motionOf(text) {
+/* The preview's animation of each mode, read from the mode's name. */
+const PATTERN_MOTIONS = ["static", "chase_forward", "chase_backward", "chase_middle_to_out", "chase_out_to_middle", "twinkle_fade", "fade",
+  "comet_forward", "comet_backward", "comet_middle_to_out", "comet_out_to_middle", "wave_forward", "wave_backward", "wave_middle_to_out",
+  "wave_out_to_middle", "strobe", "solid_fade", "full_strobe", "twinkle", "firework", "inside_out"];
+
+function motionOf(text, reverse = false) {
   const t = (text || "").toLowerCase();
-  if (/chase|snake|segment|inside|out_to|to_out/.test(t)) return "chase";
-  if (/comet|meteor|rebound/.test(t)) return "comet";
-  if (/wave|gradual/.test(t)) return "wave";
-  if (/twinkle|firework|fire/.test(t)) return "twinkle";
-  if (/strobe|flash|jump/.test(t)) return "strobe";
-  if (/fade|breath|pulse/.test(t)) return "fade";
+  if (PATTERN_MOTIONS.includes(t)) return t;
+  const way = reverse ? "backward" : "forward";
   if (/spectrum|vumeter|energy|ejection|rhythm|party|heatbeat|music/.test(t)) return "music";
+  if (/stack/.test(t)) return `stack_${way}`;
+  if (/rebound/.test(t)) return "rebound";
+  if (/comet|meteor/.test(t)) return `comet_${way}`;
+  if (/twinkle/.test(t)) return "twinkle";
+  if (/fire/.test(t)) return "twinkle_fade";
+  if (/strobe/.test(t)) return "full_strobe";
+  if (/jump/.test(t)) return "jump";
+  if (/fade|breath|pulse/.test(t)) return "fade";
+  if (/chase/.test(t)) return `chase_${way}`;
+  if (/wave|gradual/.test(t)) return `wave_${way}`;
+  if (/snake|segment|dot/.test(t)) return `chase_${way}`;
   return "static";
 }
 
+const noise = (a, b) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
+
+function rgbOf(colour) {
+  const hex = /^#([0-9a-f]{6})$/i.exec(colour);
+  if (hex) return [0, 2, 4].map((k) => parseInt(hex[1].slice(k, k + 2), 16));
+  const rgb = /rgb\((\d+),\s*(\d+),\s*(\d+)\)/.exec(colour);
+  return rgb ? rgb.slice(1).map(Number) : [255, 255, 255];
+}
+
+function mixColour(a, b, f) {
+  const [x, y] = [rgbOf(a), rgbOf(b)];
+  return `rgb(${x.map((v, k) => Math.round(v + (y[k] - v) * f)).join(",")})`;
+}
+
+/* One light's colour and level (0–1) at time t, in tenths of a second, for light i of n. */
 function ledColour(look, i, t, n) {
   if (look.off) return [null, 0];
-  const total = look.dots.reduce((a, b) => a + b, 0) || 1;
-  const rate = 0.4 + look.speed / 60;
-  const shift = look.motion === "chase" || look.motion === "wave" ? Math.floor(t * rate) : 0;
-  let k = (((i - shift) % total) + total) % total;
-  let colour = look.colors[look.colors.length - 1];
-  for (let j = 0; j < look.colors.length; j++) {
-    if (k < look.dots[j]) { colour = look.colors[j]; break; }
-    k -= look.dots[j];
+  const colors = look.colors;
+  const dots = look.dots;
+  const total = dots.reduce((a, b) => a + b, 0) || 1;
+  const sec = t / 10;
+  const pace = 0.15 + (0.85 * Math.max(0, Math.min(255, look.speed || 0))) / 255;
+  // Twinkle fade filmed at speed 231 moves the pattern one 5-light block every 1.5 s; the other modes' timing is assumed from that beat.
+  const k = pace / 0.92;
+  const beat = 1.5 / k;
+  const tick = 0.3 / k;
+  const steps = Math.floor(sec / tick);
+  const bright = Math.max(0.15, look.brightness / 255);
+  const at = (k) => {
+    let rest = ((k % total) + total) % total;
+    for (let j = 0; j < colors.length; j++) {
+      if (rest < dots[j]) return { colour: colors[j], p: rest, len: dots[j], j };
+      rest -= dots[j];
+    }
+    return { colour: colors[colors.length - 1], p: 0, len: 1, j: colors.length - 1 };
+  };
+  const show = (colour, level) => (colour && level > 0 ? [colour, bright * Math.min(1, level)] : [null, 0]);
+  const blendAt = (x) => {
+    const pos = ((x % total) + total) % total;
+    const width = Math.min(3, Math.min(...dots) * 0.6);
+    let from = 0;
+    let j = 0;
+    while (j < dots.length - 1 && pos >= from + dots[j]) from += dots[j++];
+    const to = from + dots[j];
+    const m = colors.length;
+    const [a, b, u] = pos > to - width / 2 ? [colors[j], colors[(j + 1) % m], (pos - (to - width / 2)) / width]
+      : pos < from + width / 2 ? [colors[(j - 1 + m) % m], colors[j], (pos - (from - width / 2)) / width] : [colors[j], colors[j], 0];
+    const w = u * u * (3 - 2 * u);
+    if (a && b) return [a === b ? a : mixColour(a, b, w), 1];
+    return a ? [a, 1 - w] : b ? [b, w] : [null, 0];
+  };
+  const real = colors.filter(Boolean);
+  const mode = look.motion || "static";
+  const [kind] = mode.split("_");
+  const way = mode.slice(kind.length + 1);
+  const fromMiddle = Math.floor(Math.abs(i - (n - 1) / 2));
+  const travel = { forward: i - steps, backward: i + steps, middle_to_out: fromMiddle - steps, out_to_middle: fromMiddle + steps }[way];
+
+  if (kind === "chase") return show(at(travel).colour, 1);
+  if (mode === "inside_out") return show(at(fromMiddle).colour, fromMiddle < (sec / tick) % (n / 2 + 6) ? 1 : 0);
+  if (kind === "comet") {
+    const b = at(travel);
+    const towardsEnd = way === "forward" || way === "middle_to_out";
+    const share = b.len <= 2 ? 1 : (towardsEnd ? b.p + 1 : b.len - b.p) / b.len;
+    return show(b.colour, share ** 2.2);
   }
-  let level = Math.max(0.15, look.brightness / 255);
-  if (look.motion === "comet") { const head = (t * rate * 1.6) % (n + 12); const d = head - i; level *= d >= 0 && d < 10 ? 1 - d / 10 : 0.06; }
-  if (look.motion === "twinkle") level *= 0.25 + 0.75 * Math.max(0, Math.sin(i * 12.9898 + t * 0.9 * rate + Math.sin(i * 78.2)));
-  if (look.motion === "strobe") level *= Math.floor(t * rate * 0.5) % 2 ? 1 : 0.08;
-  if (look.motion === "fade") level *= 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 0.25 * rate));
-  if (look.motion === "wave") level *= 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(i * 0.35 - t * 0.3 * rate));
-  if (look.motion === "music") { const h = 0.5 + 0.5 * Math.sin(t * 0.7 + Math.sin(t * 0.23) * 3); level *= i / n < h ? 1 : 0.05; }
-  return colour ? [colour, level] : [null, 0];
+  if (kind === "wave") {
+    const b = at(travel);
+    return show(b.colour, 0.08 + 0.92 * Math.sin((Math.PI * (b.p + 0.5)) / b.len) ** 2);
+  }
+  if (mode === "twinkle_fade") {
+    if (!real.length) return [null, 0];
+    // Filmed on a real roof at speed 231: neighbouring colours blend into each other and the pattern jumps along by one
+    // colour block per beat, while each light is on for about 1.7 s and off for about 0.9 s at a time, switching within a fifth of a second.
+    const phase = sec / beat;
+    const into = phase - Math.floor(phase);
+    const slide = Math.floor(phase) + (into < 0.7 ? 0 : ((into - 0.7) / 0.3) ** 2 * (3 - (2 * (into - 0.7)) / 0.3));
+    const [colour, level] = blendAt(i - (slide * total) / colors.length);
+    const slot = (0.75 / k) * (0.75 + 0.5 * noise(i, 4));
+    const t0 = sec / slot + noise(i, 5) * 9;
+    const n0 = Math.floor(t0);
+    const lit = (m) => (noise(i, m) < 0.58 ? 1 : 0);
+    const ramp = Math.min(1, ((t0 - n0) * slot) / 0.15);
+    return show(colour, level * (lit(n0 - 1) + (lit(n0) - lit(n0 - 1)) * ramp));
+  }
+  if (mode === "twinkle") {
+    const slot = Math.floor(sec / ((0.75 / k) * (0.75 + 0.5 * noise(i, 4))) + noise(i, 3));
+    return show(at(i).colour, noise(i, slot) < 0.3 ? 1 : 0);
+  }
+  if (mode === "firework") {
+    const gap = 2 * beat;
+    const life = Math.min(2, gap);
+    let best = [null, 0];
+    for (let b = Math.floor(sec / gap); b >= Math.floor(sec / gap) - Math.ceil(life / gap); b--) {
+      const age = sec - b * gap;
+      if (age < 0 || age > life || !real.length) continue;
+      const reach = Math.min(age * 6, 4 + noise(b, 6) * 8);
+      const away = Math.abs(i - Math.floor(noise(b, 5) * n));
+      if (away > reach) continue;
+      const level = (1 - age / life) ** 1.5 * (1 - away / (reach + 1));
+      if (level > best[1]) best = [real[((b % real.length) + real.length) % real.length], level];
+    }
+    return show(best[0], best[1]);
+  }
+  if (mode === "fade") return show(at(i).colour, 0.5 - 0.5 * Math.cos((Math.PI * sec) / beat));
+  if (mode === "solid_fade" || mode === "jump") {
+    if (!real.length) return [null, 0];
+    const phase = sec / (2 * beat);
+    const j = Math.floor(phase) % real.length;
+    if (mode === "jump") return show(real[j], 1);
+    const f = phase - Math.floor(phase);
+    return show(mixColour(real[j], real[(j + 1) % real.length], f * f * (3 - 2 * f)), 1);
+  }
+  if (mode === "strobe") {
+    const b = at(i);
+    const turn = sec / (2 * tick);
+    return show(b.colour, Math.floor(turn) % colors.length === b.j && turn % 1 < 0.35 ? 1 : 0);
+  }
+  if (mode === "full_strobe") return show(at(i).colour, (sec / (2 * tick)) % 1 < 0.35 ? 1 : 0);
+  if (kind === "stack") {
+    const fill = (sec / tick) % (n + 10);
+    return show(at(i).colour, (way === "backward" ? n - 1 - i : i) < fill ? 1 : 0);
+  }
+  if (mode === "rebound") {
+    const len = Math.min(n, Math.max(6, total));
+    const span = Math.max(1, n - len);
+    const pos = Math.floor(span - Math.abs(((sec / tick) % (2 * span)) - span));
+    return i >= pos && i < pos + len ? show(at(i - pos).colour, 1) : [null, 0];
+  }
+  if (mode === "music") {
+    const h = 0.5 + 0.5 * Math.sin(t * 0.7 + Math.sin(t * 0.23) * 3);
+    return show(at(i).colour, i / n < h ? 1 : 0.05);
+  }
+  return show(at(i).colour, 1);
 }
 
 const TABS = [["live", "Live"], ["effects", "Effects"], ["music", "Music"], ["scenes", "Scenes"], ["schedule", "Schedule"], ["device", "Device"]];
+/* Every month and day a schedule covers, from its first night to its last; an end before the start runs past New Year. */
+function runDays(start, end) {
+  const days = [];
+  const day = new Date(2000, start[0] - 1, start[1]);
+  for (let n = 0; n < 366; n += 1) {
+    days.push([day.getMonth() + 1, day.getDate()]);
+    if (day.getMonth() + 1 === end[0] && day.getDate() === end[1]) break;
+    day.setDate(day.getDate() + 1);
+  }
+  return days;
+}
+
+const NAME_FILLER = new Set(["day", "eve", "the", "of", "and", "st"]);
+const nameWords = (text) => text.toLowerCase().replace(/['’]s\b/g, "").split(/[^a-z0-9]+/).filter((w) => w && !NAME_FILLER.has(w));
+const sameWord = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+
+/* The scene named after a holiday: the same words first, else the scene whose words are all in the holiday's name, the most of them and the earliest. */
+function sceneForHoliday(holiday, names) {
+  const want = nameWords(holiday);
+  let best = null;
+  let bestScore = 0;
+  for (const name of names) {
+    const have = nameWords(name);
+    if (!have.length || !have.every((w) => want.some((x) => sameWord(w, x)))) continue;
+    const exact = want.every((x) => have.some((w) => sameWord(w, x)));
+    const first = want.findIndex((x) => have.some((w) => sameWord(w, x)));
+    const score = exact ? 1000 : 100 + have.length * 10 - first;
+    if (score > bestScore) {
+      best = name;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 const HOUSE_HELP = "https://github.com/ayomomor/ha-trimlight-local#your-own-house-in-the-preview";
 const MODE_BUTTONS = [["off", "Off", "mode-off"], ["manual", "Manual", "mode-on"], ["schedule", "Schedule", "mode-schedule"]];
 
@@ -434,6 +595,7 @@ main { width: 100%; max-width: 1280px; margin: 0 auto; padding: 24px; display: f
 .btn.ghost { border-color: transparent; padding: 0 12px; }
 .btn.danger { color: var(--tl-error-text); }
 .link-btn { min-height: 36px; padding: 0 14px; border-radius: 18px; border: none; background: transparent; color: var(--tl-primary-text); font-weight: 500; }
+.replace-list { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
 .text-link { color: var(--tl-primary-text); font-weight: 500; }
 .plain-link { border: none; background: transparent; padding: 8px 0; color: var(--tl-primary-text); font-weight: 500; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -466,6 +628,7 @@ input[type="color"] { width: 44px; height: 36px; border: 1px solid var(--tl-bord
 .slider input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .slider input:disabled { cursor: default; }
 .slider input:disabled ~ .value { opacity: 0.5; }
+.slider:has(input:disabled) .fill { opacity: 0.4; }
 .slider input:focus-visible + .ring { position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--tl-primary); pointer-events: none; }
 .live-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; padding: 4px 10px; border-radius: 14px; background: var(--tl-amber-tint); color: var(--tl-amber-icon); }
 .badge { font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 10px; background: var(--tl-amber); color: var(--tl-on-amber); white-space: nowrap; }
@@ -499,6 +662,13 @@ input[type="color"] { width: 44px; height: 36px; border: 1px solid var(--tl-bord
 .effect-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--tl-divider); }
 .effect-row .small { font-size: 12px; color: var(--tl-text-2); }
 .live-actions { display: flex; gap: 8px; margin-top: auto; }
+.controls-card { position: relative; }
+.lock-cover { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; padding: 20px; border-radius: inherit;
+  background: color-mix(in srgb, var(--tl-card) 82%, transparent); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.lock-box { max-width: 300px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.lock-box svg { color: var(--tl-text-2); }
+.lock-box b { font-size: 16px; font-weight: 500; }
+.lock-box p { margin: 0 0 6px; color: var(--tl-text-2); }
 .live-actions .btn { flex: 1; }
 .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .scene-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
@@ -514,9 +684,10 @@ input[type="color"] { width: 44px; height: 36px; border: 1px solid var(--tl-bord
 .entities { flex: 1 1 420px; gap: 0; }
 .kv { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--tl-divider); }
 .kv b { font-weight: 500; text-align: right; }
-.entity { display: flex; align-items: center; gap: 14px; width: calc(100% + 16px); margin: 0 -8px; padding: 8px; border: none; border-top: 1px solid var(--tl-divider); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.entity-list { max-height: 250px; overflow-y: auto; margin: 0 -8px; }
+.entity { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0; padding: 6px 8px; border: none; border-top: 1px solid var(--tl-divider); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .entity:hover { background: var(--tl-primary-tint); }
-.entity .e-icon { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; background: var(--tl-idle-icon-bg); color: var(--tl-idle-icon); }
+.entity .e-icon { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; background: var(--tl-idle-icon-bg); color: var(--tl-idle-icon); }
 .entity .e-icon.on { background: var(--tl-amber-tint); color: var(--tl-amber-icon); }
 .entity .e-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .entity .e-text b { font-weight: 500; }
@@ -719,7 +890,7 @@ class TrimlightPanel extends HTMLElement {
       view: "year", month: new Date(today.getFullYear(), today.getMonth(), 1), drawer: null,
       daily: null, combined: null, dailyOpen: null,
       led: null, ports: null, ctlName: null,
-      scene: null, liveDraft: null, side: "front", playing: true, menu: false, picker: false, sceneQuery: "", sceneFilter: "all",
+      liveDraft: null, side: "front", playing: true, menu: false, picker: false, sceneQuery: "", sceneFilter: "all",
     };
     this._busy = false;
     this._t = 0;
@@ -914,7 +1085,7 @@ class TrimlightPanel extends HTMLElement {
       this._maybeTour();
     }
     if (typeof s.source === "number" && !this._effect(s.source)) Object.assign(s, { source: null, draft: null, live: null, editing: false });
-    if (s.scene !== null && !this._effect(s.scene)) s.scene = null;
+    if (!this._data.control || this._data.control.by !== "you") this._showingName = null;
     if (!s.daily || !s.daily.some((d) => d.dirty)) s.daily = data.daily.map((d) => this._dailyDraft(d));
     if (!s.combined || !s.combined.dirty) s.combined = this._combinedDraft();
     if (!s.ports || !s.ports.dirty) s.ports = this._portsDraft(data.device);
@@ -1220,8 +1391,8 @@ class TrimlightPanel extends HTMLElement {
       return;
     }
     this._helpOpen = false;
-    if (chooser.kind === "house") {
-      this._chooserEl.innerHTML = this._houseSheet();
+    if (chooser.kind === "house" || chooser.kind === "replace") {
+      this._chooserEl.innerHTML = chooser.kind === "house" ? this._houseSheet() : this._replaceSheet();
       this._chooserEl.querySelector(".sheet").focus();
       return;
     }
@@ -1271,7 +1442,7 @@ class TrimlightPanel extends HTMLElement {
     const before = { ...c };
     return (end) => {
       s.live = "pattern";
-      const apply = () => { this._litShown = true; this._showingName = effect ? effect.name : null; Object.assign(c, this._heldByYou(end)); };
+      const apply = () => { this._litShown = true; this._showingName = effect ? effect.name : null; s.liveDraft = null; Object.assign(c, this._heldByYou(end)); };
       const undo = () => { s.live = null; this._litShown = null; this._showingName = null; Object.assign(c, before); };
       return effect
         ? this._call(DOMAIN, "show_saved_effect", { effect_id: effect.id }, null, null, { apply, undo })
@@ -1288,7 +1459,7 @@ class TrimlightPanel extends HTMLElement {
       s.live = "effect";
       return this._call(DOMAIN, "show_effect", this._effectData(), null, null, {
         reload: false,
-        apply: () => { this._litShown = true; this._showingName = data.builtins[index]; Object.assign(c, this._heldByYou(end)); },
+        apply: () => { this._litShown = true; this._showingName = data.builtins[index]; s.liveDraft = null; Object.assign(c, this._heldByYou(end)); },
         undo: () => { s.live = null; this._litShown = null; this._showingName = null; Object.assign(c, before); },
       });
     };
@@ -1390,7 +1561,7 @@ class TrimlightPanel extends HTMLElement {
         <p><b>Manual</b>: the lights show the scene or effect you pick, for the time you choose. The time left is shown at the top of the page. When it ends, the lights return to the schedule. Select <b>Schedule</b> to return earlier.</p>
         <p><b>Off</b>: the lights stay off and your schedules are paused, for example while you're away, until you select Manual or Schedule.</p>
         <h3>Scenes and effects</h3>
-        <p>When the lights are in Manual, selecting a scene or effect shows it immediately, and changes are shown as you make them. When the lights follow the schedule, select Show on lights, or Apply to lights on the Live tab, and choose how long.</p>
+        <p>When the lights are in Manual, selecting a scene or effect shows it immediately, and changes are shown as you make them. When the lights follow the schedule or are off, nothing changes on the lights until you choose how long: selecting a scene on the Live tab asks, and so do Show on lights and Manual.</p>
         <p>In a scene, drag a colour to move it along the lights, or drag a colour from the palette onto one to change it.</p>
         <h3>Sunset and sunrise</h3>
         <p>A schedule can start or end at sunset or sunrise, with an optional offset. The controller only stores fixed times, so Home Assistant calculates the time and updates the controller every day. If the time is changed in the Trimlight app, the schedule keeps that fixed time, shows a warning, and Home Assistant sends a notification.</p>
@@ -1507,7 +1678,7 @@ class TrimlightPanel extends HTMLElement {
     const s = this._s;
     const data = this._data;
     const off = { off: true, colors: [], dots: [], motion: "static", speed: 0, brightness: 0 };
-    if (s.tab === "effects") return s.fx !== null && s.fx >= 0 ? this._previewOf({ kind: "builtin", effect: data.builtins[s.fx] }, s.fxSpeed, s.fxBright) : off;
+    if (s.tab === "effects") return s.fx !== null && s.fx >= 0 ? this._previewOf({ kind: "builtin", effect: data.builtins[s.fx], reverse: s.fxReverse, length: s.fxLength }, s.fxSpeed, s.fxBright) : off;
     if (s.tab === "scenes") {
       const d = s.draft;
       return d ? { colors: d.colors.map((c) => c.color), dots: d.colors.map((c) => c.dots), motion: motionOf(d.mode), speed: d.speed, brightness: d.brightness } : off;
@@ -1521,7 +1692,7 @@ class TrimlightPanel extends HTMLElement {
     if (src.off) return off;
     const item = this._liveItem(src);
     const d = this._liveDraft();
-    if (item) return this._previewOf(item, d.speed, d.brightness);
+    if (item) return this._previewOf({ ...item, length: d.length }, d.speed, d.brightness);
     if (src.music) return { colors: RAINBOW, dots: RAINBOW.map(() => 3), motion: "music", speed: 160, brightness: 255 };
     if (src.combined) {
       const first = this._effectByName((data.combined && data.combined.effects[0]) || "");
@@ -1536,7 +1707,8 @@ class TrimlightPanel extends HTMLElement {
     if (item.kind === "pattern") return { colors: item.colors.map((x) => x.color), dots: item.colors.map((x) => x.dots), motion: motionOf(item.mode), speed, brightness };
     const d = describeBuiltin(item.effect || "");
     const colors = d.gap ? d.colours.flatMap((x) => [x, null]) : d.colours;
-    return { colors, dots: colors.map(() => 4), motion: motionOf(item.effect), speed, brightness };
+    const run = Math.max(1, Math.round((item.length || 30) / 3));
+    return { colors, dots: colors.map(() => run), motion: motionOf(item.effect, !!item.reverse), speed, brightness };
   }
 
   _paintStage() {
@@ -1560,22 +1732,16 @@ class TrimlightPanel extends HTMLElement {
       const [colour, level] = lights[i];
       const lit = colour && level >= 0.02;
       el.style.background = lit ? colour : "";
-      el.style.opacity = lit ? String(Math.max(0.3, Math.min(1, level))) : "";
+      el.style.opacity = lit ? String(Math.max(0.1, Math.min(1, level))) : "";
       el.style.boxShadow = lit ? `0 0 ${Math.round(4 + 8 * level)}px ${colour}` : "";
     });
   }
 
   /* ---------- Live ---------- */
 
-  /* What the Live tab shows: the scene picked from the tiles, or what the lights show now. */
   _liveSource() {
-    const s = this._s;
     const data = this._data;
     const c = data.control || {};
-    if (s.scene !== null) {
-      const effect = this._effect(s.scene);
-      if (effect) return { effect, name: effect.name, from: "picked" };
-    }
     if (!this._litState()) return { off: true, name: "Lights off", from: "off" };
     const shown = this._showingName && this._effectByName(this._showingName);
     if (shown) return { effect: shown, name: shown.name, from: "hand" };
@@ -1626,8 +1792,9 @@ class TrimlightPanel extends HTMLElement {
     const item = this._liveItem(src);
     const d = this._liveDraft();
     const lit = this._litState();
+    const on = this._isOn();
     const kindText = item ? (item.kind === "pattern" ? modeLabel(item.mode) : "Effect") : src.music ? "Music" : src.combined ? "Combined effect" : "";
-    const stateLine = src.off ? "Off" : `${[kindText, percent(d.brightness)].filter(Boolean).join(" · ")} · ${src.from === "picked" ? "not on the lights" : src.from === "schedule" ? "from the schedule" : "set by hand"}`;
+    const stateLine = src.off ? "Off" : `${[kindText, percent(d.brightness)].filter(Boolean).join(" · ")} · ${src.from === "schedule" ? "from the schedule" : "set by hand"}`;
     const colours = item && item.kind === "pattern" ? new Set(item.colors.map((x) => x.color)).size : 0;
     const effectName = item ? (item.kind === "pattern" ? `${modeLabel(item.mode)} · ${colours} ${colours === 1 ? "colour" : "colours"}` : item.effect) : src.music ? src.name : src.combined ? data.combined_name : src.off ? "Nothing on the lights" : src.name;
     const overlayFor = src.effect && src.effect.kind === "pattern" ? src.effect : null;
@@ -1646,20 +1813,20 @@ class TrimlightPanel extends HTMLElement {
             <button class="btn" type="button" data-act="play" aria-pressed="${s.playing}">${s.playing ? "Pause preview" : "Play preview"}</button></div>
           ${this._stageHtml()}
         </div>
-        <div class="card controls-card">
-          <div class="stack"><span class="field-label">Brightness</span>${this._slider("live-bri", d.brightness, 0, 255, "Brightness", percent(d.brightness), `amber ${lit || src.from === "picked" ? "" : "off"}`, !item)}</div>
+        <div class="card controls-card">${on ? "" : this._lockCover()}
+          <div class="stack"><span class="field-label">Brightness</span>${this._slider("live-bri", d.brightness, 0, 255, "Brightness", percent(d.brightness), `amber ${lit ? "" : "off"}`, !item || !on)}</div>
           <div class="pair">
-            <div class="stack"><span class="field-label">Speed</span>${this._slider("live-speed", d.speed, 0, 255, "Speed", String(d.speed), "", !item)}</div>
-            <div class="stack"><span class="field-label">Segment size</span>${this._slider("live-len", d.length, 1, 90, "Segment size", `${d.length} LEDs`, "", !segOk)}</div>
+            <div class="stack"><span class="field-label">Speed</span>${this._slider("live-speed", d.speed, 0, 255, "Speed", String(d.speed), "", !item || !on)}</div>
+            <div class="stack"><span class="field-label">Segment size</span>${this._slider("live-len", d.length, 1, 90, "Segment size", `${d.length} LEDs`, "", !segOk || !on)}</div>
           </div>
           <div class="effect-row"><div class="head-text"><span class="small">Effect</span><b>${esc(effectName)}</b></div><button class="link-btn" type="button" data-act="tab" data-key="effects">Browse effects</button></div>
           <div class="stack"><span class="field-label">Overlays</span><div class="chips">
             ${[["snow", "Snowflake", ICON.snow], ["lightning", "Lightning", ICON.bolt]].map(([key, label, path]) => {
-              const on = !!overlayFor && overlayFor.overlay === key;
-              return `<button class="chip" type="button" data-act="overlay" data-key="${key}" data-effect="${overlayFor ? overlayFor.id : ""}" aria-pressed="${on}" ${overlayFor ? "" : 'disabled title="Overlays are for saved patterns"'}>${svg(path, 18)}${label}</button>`;
+              const pressed = !!overlayFor && overlayFor.overlay === key;
+              return `<button class="chip" type="button" data-act="overlay" data-key="${key}" data-effect="${overlayFor ? overlayFor.id : ""}" aria-pressed="${pressed}" ${!overlayFor ? 'disabled title="Overlays are for saved patterns"' : on ? "" : "disabled"}>${svg(path, 18)}${label}</button>`;
             }).join("")}
           </div></div>
-          <div class="live-actions"><button class="btn" type="button" data-act="save-live" ${item ? "" : "disabled"}>Save as scene</button><button class="btn primary" type="button" data-act="apply" ${item ? "" : "disabled"}>Apply to lights</button></div>
+          <div class="live-actions"><button class="btn" type="button" data-act="save-live" ${item ? "" : "disabled"}>Save as scene</button></div>
         </div>
       </section>
       <section class="stack" style="gap:12px">
@@ -1670,8 +1837,22 @@ class TrimlightPanel extends HTMLElement {
         <div class="card tonight"><div class="card-head" style="margin-bottom:8px"><h2>Tonight</h2><button class="link-btn" type="button" data-act="tab" data-key="schedule">Open schedule</button></div>
           ${this._tonight(scenes).map(([label, value]) => `<div class="kv"><span class="muted">${esc(label)}</span><b>${esc(value)}</b></div>`).join("")}</div>
         <div class="card entities"><div class="stack" style="gap:2px;margin-bottom:8px"><h2>Home Assistant entities</h2><span class="sub">Use these in automations, dashboards and voice assistants.</span></div>
-          ${this._entityRows()}</div>
+          <div class="entity-list">${this._entityRows()}</div></div>
       </section>`;
+  }
+
+  /* Covers the Live controls while they can't change the lights, and says why in words for someone new to Trimlight. */
+  _lockCover() {
+    const c = this._data.control || {};
+    const lit = this._litState();
+    const back = "Your schedule takes over again when the time you choose runs out.";
+    const [title, text, button, act, path] =
+      c.by === "music" ? ["The lights are following music", "To change them here, stop following the music on the Music tab.", "Open Music", 'data-act="tab" data-key="music"', ICON.music]
+      : c.by === "schedule" && lit ? ["Your schedule is running the lights", `To change the brightness, speed or effect yourself, switch to Manual. ${back}`, "Switch to Manual", 'data-act="mode-on"', ICON.clock]
+      : c.by === "schedule" ? ["The lights are off until your schedule turns them on", `To turn them on now and change them yourself, switch to Manual. ${back}`, "Turn on now", 'data-act="mode-on"', ICON.clock]
+      : !lit ? ["The lights are off", "To turn them on and change them yourself, switch to Manual.", "Turn on", 'data-act="mode-on"', ICON.power]
+      : ["The lights were changed in the Trimlight app", `To change them here, switch to Manual. ${back}`, "Switch to Manual", 'data-act="mode-on"', ICON.hand];
+    return `<div class="lock-cover"><div class="lock-box">${svg(path, 26)}<b>${esc(title)}</b><p>${esc(text)}</p><button class="btn primary" type="button" ${act}>${esc(button)}</button></div></div>`;
   }
 
   _swatches(effect) {
@@ -1680,7 +1861,7 @@ class TrimlightPanel extends HTMLElement {
   }
 
   _sceneTile(x, src) {
-    const selected = this._s.scene !== null ? this._s.scene === x.effect.id : !!src.effect && src.effect.id === x.effect.id;
+    const selected = !!src.effect && src.effect.id === x.effect.id;
     return `<button class="scene-tile" type="button" data-act="scene" data-key="${x.effect.id}" aria-pressed="${selected}">
       <span class="swatch" aria-hidden="true">${this._swatches(x.effect).map((c) => `<span style="background:${esc(c)}"></span>`).join("")}</span>
       <span class="tile-name"><b>${esc(x.effect.name)}</b>${x.now ? '<span class="badge">On now</span>' : ""}</span>
@@ -1718,48 +1899,37 @@ class TrimlightPanel extends HTMLElement {
     }).join("");
   }
 
-  /* Shows the Live tab's look: the saved effect as it is, or with the changed brightness, speed or segment size. */
-  _liveSender() {
-    const s = this._s;
-    const src = this._liveSource();
-    const item = this._liveItem(src);
-    if (!item) return null;
-    const d = this._liveDraft();
-    const c = this._data.control;
-    const before = { ...c };
-    const asSaved = src.effect && !d.dirty;
-    let service;
-    let fields;
-    if (asSaved) {
-      service = "show_saved_effect";
-      fields = { effect_id: src.effect.id };
-    } else if (item.kind === "pattern") {
-      service = "show_pattern";
-      fields = { mode: item.mode || "static", colors: item.colors.map((x) => x.color || "none"), dots: item.colors.map((x) => x.dots), speed: d.speed, brightness: d.brightness };
-    } else {
-      service = "show_effect";
-      fields = { effect: item.effect, speed: d.speed, length: d.length, reverse: !!item.reverse, brightness: d.brightness };
-    }
-    return {
-      name: src.name,
-      send: (end) => this._call(DOMAIN, service, fields, null, null, {
-        reload: asSaved,
-        apply: () => {
-          this._litShown = true;
-          this._showingName = asSaved ? src.effect.name : null;
-          Object.assign(c, this._heldByYou(end));
-          s.scene = null;
-        },
-        undo: () => { this._litShown = null; this._showingName = null; Object.assign(c, before); },
-      }),
-    };
+  /* The changed brightness, speed or segment size go to the lights in Manual only. A saved scene keeps its name while
+     changed, so the Live tab still shows it until the controller reports what it shows. */
+  _sendLive() {
+    clearTimeout(this._liveTabTimer);
+    if (!this._isOn()) return;
+    this._liveTabTimer = setTimeout(() => {
+      const src = this._liveSource();
+      const item = this._liveItem(src);
+      if (!item || !this._isOn()) return;
+      const d = this._liveDraft();
+      const c = this._data.control;
+      const before = { ...c };
+      const [service, fields] = item.kind === "pattern"
+        ? ["show_pattern", { mode: item.mode || "static", colors: item.colors.map((x) => x.color || "none"), dots: item.colors.map((x) => x.dots), speed: d.speed, brightness: d.brightness }]
+        : ["show_effect", { effect: item.effect, speed: d.speed, length: d.length, reverse: !!item.reverse, brightness: d.brightness }];
+      this._keepEnd(this._call(DOMAIN, service, fields, null, null, {
+        reload: false,
+        quiet: true,
+        apply: () => { this._showingName = src.effect ? src.effect.name : null; Object.assign(c, this._heldByYou(c.until)); },
+        undo: () => { this._showingName = null; Object.assign(c, before); },
+      }));
+    }, LIVE_PREVIEW_DELAY_MS);
   }
 
-  _applyLive() {
-    const sender = this._liveSender();
-    if (!sender) return;
-    if (this._isOn()) this._keepEnd(sender.send(this._data.control.until));
-    else this._takeOver(`Show ${sender.name} for how long?`, sender.send);
+  _sceneSender(effect) {
+    const c = this._data.control;
+    const before = { ...c };
+    return (end) => this._call(DOMAIN, "show_saved_effect", { effect_id: effect.id }, null, null, {
+      apply: () => { this._litShown = true; this._showingName = effect.name; this._s.liveDraft = null; Object.assign(c, this._heldByYou(end)); },
+      undo: () => { this._litShown = null; this._showingName = null; Object.assign(c, before); },
+    });
   }
 
   /* Save as scene on the Live tab opens the look where it can be named and saved: a pattern on Scenes, an effect on Effects. */
@@ -2168,7 +2338,11 @@ class TrimlightPanel extends HTMLElement {
           <span class="today" style="left:${(todayAt * 100).toFixed(2)}%"></span></div></div>`;
     const rows = [
       ...sorted.map((x) => row(x, x.id, esc(x.holiday ? this._holidayName(x.holiday.key) : x.effect || "Unknown effect"), x.holiday ? `${range(x)} · ${x.effect || ""}` : range(x), "")),
-      ...waiting.filter((w) => w.start && w.end).map((w) => row(w, w.id, esc(this._holidayName(w.holiday.key)), `waiting · ${w.effect || ""}`, "waiting")),
+      ...waiting.filter((w) => w.next).map((w) => {
+        const [first, last] = w.next.map((iso) => iso.split("-").map(Number));
+        const next = { ...w, start: [first[1], first[2]], end: [last[1], last[2]] };
+        return row(next, w.id, esc(this._holidayName(w.holiday.key)), `waiting · next in ${first[0]} · ${w.effect || ""}`, "waiting");
+      }),
     ];
     return `<div class="card"><div class="card-head"><h2>Year at a glance</h2><span class="note">Every year · today ${MONTHS[today.getMonth()]} ${today.getDate()}</span></div>
       ${rows.length ? `<div class="gantt"><div class="gantt-row head"><span>Schedule</span><div class="track">${MONTHS.map((m) => `<span>${m}</span>`).join("")}</div></div>${rows.join("")}</div>` : '<p class="note">No schedules yet. Select Add schedule to make one.</p>'}</div>`;
@@ -2317,7 +2491,6 @@ class TrimlightPanel extends HTMLElement {
       ${data.holidays && data.holidays.length ? `<div class="field"><span class="label">Dates</span><div class="seg" role="group" aria-label="Dates">${[["fixed", "Same every year"], ["holiday", "Follow a holiday"]].map(([k, l]) => `<button type="button" data-act="date-mode" data-key="${k}" aria-pressed="${dr.dateMode === k}">${l}</button>`).join("")}</div></div>` : ""}
       ${dr.dateMode === "holiday" ? this._holidayFields() : this._haControls ? this._dateFields() : `<div class="dates"><label class="field"><span class="label">From</span><span class="row">${monthSel("start")}<input class="input mono" style="width:64px" type="number" min="1" max="31" value="${dr.start[1]}" data-in="drawer-day" data-key="start"></span></label>
         <label class="field"><span class="label">To</span><span class="row">${monthSel("end")}<input class="input mono" style="width:64px" type="number" min="1" max="31" value="${dr.end[1]}" data-in="drawer-day" data-key="end"></span></label></div>`}
-      ${dr.dateMode === "holiday" ? "" : `<div class="date-clash">${this._dateClashNote()}</div>`}
       <label class="field"><span class="label">Effect</span><select class="select" data-in="drawer-effect">${names.map((n) => `<option ${n === dr.effect ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
       ${existing && existing.sun_stopped ? this._sunStopped(existing.sun_stopped) : ""}
       <div class="row"><span class="label">All day</span><span class="grow"></span><button class="switch" type="button" role="switch" data-act="all-day" aria-checked="${dr.allDay}" aria-label="All day"></button></div>
@@ -2380,33 +2553,64 @@ class TrimlightPanel extends HTMLElement {
 
   _saveBlocked() {
     const dr = this._s.drawer;
-    return dr.dateMode === "holiday" ? dr.from > dr.to : !!this._dateClash();
+    return dr.dateMode === "holiday" && dr.from > dr.to;
   }
 
-  _dateClash() {
+  /* The schedules on the controller that already have some of the new dates; holiday dates aren't checked here, as their own rules decide those. */
+  _dateClashes() {
     const dr = this._s.drawer;
-    if (!dr || dr.dateMode === "holiday") return null;
-    const days = [];
-    const day = new Date(2000, dr.start[0] - 1, dr.start[1]);
-    for (let n = 0; n < 366; n += 1) {
-      days.push([day.getMonth() + 1, day.getDate()]);
-      if (day.getMonth() + 1 === dr.end[0] && day.getDate() === dr.end[1]) break;
-      day.setDate(day.getDate() + 1);
-    }
-    return this._data.calendar.find((x) => x.id !== dr.id && days.some(([m, d]) => covers(x, m, d))) || null;
+    if (!dr || dr.dateMode === "holiday") return [];
+    const days = runDays(dr.start, dr.end);
+    return this._data.calendar.filter((x) => x.id !== dr.id && days.some(([m, d]) => covers(x, m, d)));
   }
 
-  _dateClashNote() {
-    const x = this._dateClash();
-    if (!x) return "";
-    const range = x.start[0] === x.end[0] && x.start[1] === x.end[1] ? shortDay(x.start) : `${shortDay(x.start)} – ${shortDay(x.end)}`;
-    const name = x.holiday ? `The ${this._holidayName(x.holiday.key)} schedule` : `Schedule ${x.id}`;
-    return `<p class="note clash">${esc(name)}${x.effect ? ` (${esc(x.effect)})` : ""} already runs on ${range}, and the controller allows one schedule per date.</p>`;
+  _replaceSheet() {
+    const dr = this._s.drawer;
+    const taken = new Set(runDays(dr.start, dr.end).map(([m, d]) => `${m}-${d}`));
+    const span = (a, b) => (a[0] === b[0] && a[1] === b[1] ? shortDay(a) : `${shortDay(a)} – ${shortDay(b)}`);
+    let changes = 0;
+    const lines = this._dateClashes().map((x) => {
+      const name = `${esc(x.effect || `Schedule ${x.id}`)} (${span(x.start, x.end)})`;
+      if (x.holiday) {
+        changes += 1;
+        const rule = (this._data.holidays || []).find((h) => h.key === x.holiday.key);
+        const [next] = rule ? holidayWindows(rule, x.holiday.start_offset, x.holiday.end_offset, 1) : [];
+        return `<li>${name} follows ${esc(this._holidayName(x.holiday.key))}. It skips ${next ? next[0] : "those nights"} and lights again the next year its nights are free.</li>`;
+      }
+      const pieces = [];
+      for (const day of runDays(x.start, x.end)) {
+        if (taken.has(`${day[0]}-${day[1]}`)) pieces.push(null);
+        else if (pieces.length && pieces.at(-1)) pieces.at(-1)[1] = day;
+        else pieces.push([day, day]);
+      }
+      const kept = pieces.filter(Boolean);
+      changes += Math.max(1, kept.length);
+      return `<li>${name} ${kept.length ? `becomes ${kept.map(([a, b]) => span(a, b)).join(" and ")}` : "is deleted"}.</li>`;
+    });
+    const seconds = (changes + 1) * 15;
+    const takes = seconds < 60 ? `${seconds} seconds` : seconds < 90 ? "a minute" : `${Math.round(seconds / 60)} minutes`;
+    return `<div class="chooser" data-act="choose-cancel"><div class="sheet replace-sheet" role="dialog" aria-modal="true" aria-labelledby="choose-title" data-act="noop" tabindex="-1">
+        <h2 id="choose-title">Overwrite ${lines.length === 1 ? "1 schedule" : `${lines.length} schedules`}?</h2>
+        <p class="sub">Your change will overwrite ${lines.length === 1 ? "this schedule" : `these ${lines.length} schedules`}, because Trimlight only supports one schedule per day:</p>
+        <ul class="replace-list">${lines.join("")}</ul>
+        <p class="sub">Saving takes about ${takes}, since the controller pauses after each schedule change.</p>
+        <div class="foot"><button class="btn ghost" type="button" data-act="choose-cancel">Cancel</button><button class="btn primary" type="button" data-act="replace-go">Overwrite</button></div>
+      </div></div>`;
+  }
+
+  /* Picks the saved scene named after the chosen holiday, unless an effect was picked by hand. */
+  _matchScene() {
+    const dr = this._s.drawer;
+    if (!dr || dr.effectPicked) return;
+    const holiday = (this._data.holidays || []).find((h) => h.key === dr.holiday);
+    const found = holiday && sceneForHoliday(holiday.name, [...this._data.effects.map((e) => e.name), this._data.combined_name]);
+    if (!found) return;
+    dr.effect = found;
+    const select = this.shadowRoot.querySelector('.drawer [data-in="drawer-effect"]');
+    if (select) select.value = found;
   }
 
   _refreshDateClash() {
-    const box = this.shadowRoot.querySelector(".drawer .date-clash");
-    if (box) box.innerHTML = this._dateClashNote();
     const save = this.shadowRoot.querySelector('.drawer [data-act="save-schedule"]');
     if (save) save.disabled = this._saveBlocked();
   }
@@ -2796,7 +3000,7 @@ class TrimlightPanel extends HTMLElement {
         if (key === this._entity) return;
         this._entity = key;
         this._data = null;
-        Object.assign(s, { scene: null, liveDraft: null, source: null, draft: null, editing: false, live: null, drawer: null, ports: null, ctlName: null });
+        Object.assign(s, { liveDraft: null, source: null, draft: null, editing: false, live: null, drawer: null, ports: null, ctlName: null });
         this._host.update(this._hass, this._entity);
         return;
       case "tab": if (key !== s.tab) s.live = null; s.tab = key; s.drawer = null; break;
@@ -2852,22 +3056,26 @@ class TrimlightPanel extends HTMLElement {
       case "tour-back": this._tourStep -= 1; this._renderTour(); return;
       case "tour-end": this._endTour(); return;
       case "mode-on": {
-        if (s.tab === "live" && (s.scene !== null || (s.liveDraft && s.liveDraft.dirty))) {
-          this._applyLive();
-          return;
-        }
         if (data.control.by === "you" && this._litState()) return;
-        if (s.picked === "effect" && s.fx !== null && s.fx >= 0) {
+        if (s.tab !== "live" && s.picked === "effect" && s.fx !== null && s.fx >= 0) {
           this._takeOver(`Turn on ${data.builtins[s.fx]} for how long?`, this._fxSender(s.fx));
           return;
         }
-        if (s.picked === "pattern" && s.draft) {
+        if (s.tab !== "live" && s.picked === "pattern" && s.draft) {
           const effect = typeof s.source === "number" ? this._effect(s.source) : null;
           this._takeOver(`Turn on ${effect ? effect.name : s.draft.name.trim() || "your pattern"} for how long?`, this._patternSender(effect));
           return;
         }
         const c = data.control;
         const before = { ...c };
+        if (c.by === "schedule" && this._litState()) {
+          const shown = c.window && this._effect(c.window.effect_id);
+          this._takeOver("Switch to Manual for how long?", shown ? this._sceneSender(shown) : (end) => this._call("select", "select_option", { option: "manual" }, { entity_id: data.entities.mode }, null, {
+            apply: () => Object.assign(c, this._heldByYou(end)),
+            undo: () => Object.assign(c, before),
+          }));
+          return;
+        }
         this._takeOver("Turn the lights on for how long?", (end) => {
           s.live = null;
           return this._call("light", "turn_on", {}, { entity_id: data.entities.light }, null, {
@@ -2922,12 +3130,12 @@ class TrimlightPanel extends HTMLElement {
         this._content.querySelectorAll('[data-act="turn"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.key === key)));
         return;
       case "scene": {
-        const id = Number(key);
-        s.scene = s.scene === id ? null : id;
-        s.liveDraft = null;
-        break;
+        const effect = this._effect(Number(key));
+        if (!effect) return;
+        if (this._isOn()) this._keepEnd(this._sceneSender(effect)(data.control.until));
+        else this._takeOver(`Show ${effect.name} for how long?`, this._sceneSender(effect));
+        return;
       }
-      case "apply": this._applyLive(); return;
       case "save-live": this._saveLive(); break;
       case "open": {
         s.live = null;
@@ -3035,9 +3243,15 @@ class TrimlightPanel extends HTMLElement {
       case "edit": this._openSchedule(/^\d+$/.test(key) ? Number(key) : key); break;
       case "new-schedule": this._openSchedule(null); break;
       case "close-drawer": s.drawer = null; break;
-      case "date-mode": s.drawer.dateMode = key; break;
+      case "date-mode": s.drawer.dateMode = key; if (key === "holiday") this._matchScene(); break;
       case "time-mode": { const t = this._timeTarget(key); t.mode = target.dataset.mode; if (key.startsWith("daily")) s.daily[Number(key.slice(5, 6))].dirty = true; break; }
-      case "save-schedule": this._saveSchedule(); return;
+      case "save-schedule":
+        if (this._dateClashes().length) {
+          s.chooser = { kind: "replace" };
+          this._renderChooser();
+        } else this._saveSchedule();
+        return;
+      case "replace-go": s.chooser = null; this._renderChooser(); this._saveSchedule(true); return;
       case "delete-schedule": {
         const drawer = s.drawer;
         const keep = { apply: () => { s.drawer = null; }, undo: () => { s.drawer = drawer; }, confirm: true };
@@ -3105,6 +3319,7 @@ class TrimlightPanel extends HTMLElement {
         d[prop] = number();
         d.dirty = true;
         out.textContent = field === "live-bri" ? percent(number()) : field === "live-len" ? `${t.value} LEDs` : t.value;
+        this._sendLive();
         return;
       }
       case "scene-query": { s.sceneQuery = t.value; const pos = t.selectionStart; this.render(); const q = this.shadowRoot.querySelector('[data-in="scene-query"]'); q.focus(); q.setSelectionRange(pos, pos); return; }
@@ -3169,8 +3384,8 @@ class TrimlightPanel extends HTMLElement {
       case "music-length": case "music-sens": if (this._data.control.music.on) this._sendFollow(this._musicLook()); return;
       case "follow-speaker": this._sendFollow({ speaker: t.value || null, ...(t.value ? {} : { on: false }) }); break;
       case "follow-delay": this._sendFollow({ delay_ms: Number(t.value) }); return;
-      case "drawer-effect": s.drawer.effect = t.value; return;
-      case "drawer-holiday": s.drawer.holiday = t.value; this._refreshHolidayPreview(); return;
+      case "drawer-effect": s.drawer.effect = t.value; s.drawer.effectPicked = true; return;
+      case "drawer-holiday": s.drawer.holiday = t.value; this._matchScene(); this._refreshHolidayPreview(); return;
       case "drawer-month": s.drawer[t.dataset.key][0] = Number(t.value); this._refreshDateClash(); return;
       case "daily-effect": { const d = s.daily[Number(t.dataset.key)]; d.effect = t.value; d.dirty = true; break; }
       case "port-on": s.ports.rows[Number(t.dataset.key)].enabled = t.checked; s.ports.dirty = true; this._refreshPorts(); return;
@@ -3280,7 +3495,7 @@ class TrimlightPanel extends HTMLElement {
     }
   }
 
-  _saveSchedule() {
+  _saveSchedule(replace = false) {
     const dr = this._s.drawer;
     const date = ([month, day]) => `2000-${pad(month)}-${pad(day)}`;
     const time = (prefix, t) => (dr.allDay ? { [`${prefix}_time`]: prefix === "on" ? "00:00" : "23:59" } : t.mode === "time" ? { [`${prefix}_time`]: t.clock } : { [`${prefix}_sun`]: t.mode, [`${prefix}_offset`]: t.offset });
@@ -3290,6 +3505,7 @@ class TrimlightPanel extends HTMLElement {
     const fields = { effect: dr.effect, ...dates, ...time("on", dr.on), ...time("off", dr.off) };
     if (dr.id !== null) fields.schedule_id = dr.id;
     if (dr.waiting) fields.waiting_id = dr.waiting;
+    if (replace) fields.replace = true;
     const pending = this._pendingSchedule(dr);
     this._call(DOMAIN, "set_schedule", fields, { entity_id: this._data.entities.calendar }, dr.id === null ? "Schedule saved." : `Schedule ${dr.id} saved.`, {
       apply: () => {

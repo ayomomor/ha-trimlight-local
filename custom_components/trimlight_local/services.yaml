@@ -257,6 +257,9 @@ set_schedule:
     waiting_id:
       selector:
         text:
+    replace:
+      selector:
+        boolean:
     on_time:
       selector:
         time:

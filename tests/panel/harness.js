@@ -549,7 +549,7 @@ async function testPage() {
 
   // Schedules
   await tab("schedule");
-  check("schedules: opens on the year view, a row for each schedule", act("view", "year").getAttribute("aria-pressed") === "true" && $$(".gantt-row:not(.head)").length === 5, $$(".gantt-row:not(.head)").length);
+  check("schedules: opens on the year view, a row for each schedule, waiting ones too", act("view", "year").getAttribute("aria-pressed") === "true" && $$(".gantt-row:not(.head)").length === 6, $$(".gantt-row:not(.head)").length);
   const pausedBox = $$(".warn-box").find((b) => b.textContent.includes("Schedules are paused"));
   check("schedules: says they are paused by your change, with a way back", !!pausedBox && pausedBox.textContent.includes("take over again at") && !!pausedBox.querySelector('[data-act="resume"]'), pausedBox ? pausedBox.textContent : "none");
   const christmasBar = $$('.gantt .span[data-key="6"]');
@@ -575,14 +575,38 @@ async function testPage() {
   check("schedules: the editor asks for the dates before the effect", labels.indexOf("Dates") >= 0 && labels.indexOf("Dates") < labels.indexOf("Effect"), labels.join("|"));
   const offClock = $('[data-in="clock"][data-key="off"]');
   check("schedules: a new schedule ends at midnight", !!offClock && offClock.value === "00:00", offClock ? offClock.value : "no off time");
-  check("schedules: free dates show no clash", $(".drawer .date-clash").textContent === "" && !act("save-schedule").disabled);
+  check("schedules: free dates save straight away", !$(".drawer .date-clash") && !act("save-schedule").disabled);
   await choose($('[data-in="drawer-month"][data-key="end"]'), "12");
   await type($('[data-in="drawer-day"][data-key="end"]'), "5");
-  check("schedules: dates that run into another schedule say so, and Save stays off",
-    $(".drawer .date-clash").textContent === "Schedule 6 (CHRISTMAS) already runs on Dec 1 – Dec 27, and the controller allows one schedule per date." && act("save-schedule").disabled, $(".drawer .date-clash").textContent);
-  await choose($('[data-in="drawer-month"][data-key="end"]'), "3");
-  await type($('[data-in="drawer-day"][data-key="end"]'), "15");
-  check("schedules: moving them clear of it clears the clash", $(".drawer .date-clash").textContent === "" && !act("save-schedule").disabled);
+  check("schedules: dates that run into other schedules show nothing in the editor, and Save stays on", !$(".drawer .date-clash") && !$(".drawer .clash") && !act("save-schedule").disabled,
+    $(".drawer").textContent.slice(0, 200));
+  const callsBeforeReplace = calls.length;
+  act("save-schedule").click();
+  await tick();
+  let sheet = $(".replace-sheet");
+  check("schedules: Save then asks first, saying what happens to each schedule in the way", !!sheet && calls.length === callsBeforeReplace
+    && sheet.querySelector("h2").textContent === "Overwrite 5 schedules?" && /Your change will overwrite these 5 schedules, because Trimlight only supports one schedule per day:/.test(sheet.textContent)
+    && /CHRISTMAS \(Dec 1 – Dec 27\) becomes Dec 6 – Dec 27\./.test(sheet.textContent) && /CANADA DAY \(Jul 4\) is deleted\./.test(sheet.textContent)
+    && /CANADA DAY \(Nov 24 – Nov 30\) follows Thanksgiving\. It skips \d{4} and lights again the next year its nights are free\./.test(sheet.textContent)
+    && /about 2 minutes/.test(sheet.textContent), sheet ? sheet.textContent : "no dialog");
+  act("choose-cancel").click();
+  await tick();
+  check("schedules: Cancel goes back to the editor without saving", !$(".replace-sheet") && !!$(".drawer") && calls.length === callsBeforeReplace);
+  await choose($('[data-in="drawer-month"][data-key="start"]'), "12");
+  await type($('[data-in="drawer-day"][data-key="start"]'), "20");
+  await type($('[data-in="drawer-day"][data-key="end"]'), "22");
+  act("save-schedule").click();
+  await tick();
+  sheet = $(".replace-sheet");
+  check("schedules: dates in the middle of a schedule split it in two", !!sheet && sheet.querySelector("h2").textContent === "Overwrite 1 schedule?" && /Your change will overwrite this schedule,/.test(sheet.textContent) && act("replace-go").textContent === "Overwrite"
+    && /CHRISTMAS \(Dec 1 – Dec 27\) becomes Dec 1 – Dec 19 and Dec 23 – Dec 27\./.test(sheet.textContent) && /about 45 seconds/.test(sheet.textContent), sheet ? sheet.textContent : "no dialog");
+  act("replace-go").click();
+  await tick();
+  check("schedules: Overwrite saves with replace on", !$(".replace-sheet") && last().service === "set_schedule" && last().data.replace === true
+    && last().data.start_date === "2000-12-20" && last().data.end_date === "2000-12-22", JSON.stringify(last()));
+  await tick();
+  await tick();
+  await day("3-15");
   heldService = { service: "set_schedule" };
   act("save-schedule").click();
   await tick();
@@ -599,6 +623,9 @@ async function testPage() {
   check("schedules: once the controller confirms, the Saving mark goes", !$(".list button.saving"));
   act("view", "year").click();
   await tick();
+  const diwaliRow = $$(".gantt-row").find((r) => (r.querySelector(".who b") || {}).textContent === "Diwali");
+  check("schedules: the year view shows a waiting holiday schedule at its next nights, dashed", !!diwaliRow && !!diwaliRow.querySelector(".span.waiting")
+    && /next in 2028/.test(diwaliRow.querySelector(".who small").textContent), diwaliRow ? diwaliRow.textContent : $$(".gantt-row .who b").map((b) => b.textContent).join("|"));
   check("schedules: the new schedule starts at sunset and ends at midnight", JSON.stringify(last().data) === JSON.stringify({ effect: "CANADA DAY", start_date: "2000-03-15", end_date: "2000-03-15", on_sun: "sunset", on_offset: 0, off_time: "00:00" }), JSON.stringify(last()));
   act("view", "month").click();
   await tick();
@@ -938,6 +965,170 @@ async function testEntities() {
   }
 }
 
+async function testLive() {
+  const kept = JSON.parse(JSON.stringify(STATE.control));
+  Object.assign(STATE.control, { by: "schedule", lit: true, until: null, window: { effect: "CHRISTMAS", effect_id: 9, end: inHours(2), all_day: false } });
+  const page = makePage();
+  page.hass = { ...hass, states: { ...hass.states, "light.porch": { ...hass.states["light.porch"], state: "on", last_updated: "live-1" } } };
+  await tick();
+  await tick();
+  const { $, $$ } = inside(page);
+  const act = (name, key) => $$(`[data-act="${name}"]`).find((b) => key === undefined || b.dataset.key === String(key));
+  const heading = () => $(".preview-card h1").textContent;
+  const stateLine = () => $(".preview-card .muted").textContent;
+  const sliders = () => $$('.controls-card input[type="range"]');
+  const manualButton = () => $('.lock-cover [data-act="mode-on"]');
+  const cover = () => $(".lock-cover");
+  check("live: on Schedule it shows what the schedule shows, under a cover that says why it can't be changed",
+    heading() === "CHRISTMAS" && /from the schedule/.test(stateLine()) && sliders().every((x) => x.disabled) && $$('.controls-card [data-act="overlay"]').every((b) => b.disabled)
+    && cover().querySelector("b").textContent === "Your schedule is running the lights" && /switch to Manual\. Your schedule takes over again/.test(cover().textContent)
+    && !act("apply") && manualButton().textContent === "Switch to Manual",
+    cover() ? cover().textContent : "no cover");
+  const cardBox = $(".controls-card").getBoundingClientRect();
+  const coverBox = cover().getBoundingClientRect();
+  check("live: the cover lies over the whole card", Math.abs(cardBox.top - coverBox.top) <= 1 && Math.abs(cardBox.bottom - coverBox.bottom) <= 1 && Math.abs(cardBox.width - coverBox.width) <= 2,
+    `${JSON.stringify(cardBox)} ${JSON.stringify(coverBox)}`);
+  manualButton().click();
+  await tick();
+  check("live: Switch to Manual asks how long", $(".sheet h2").textContent === "Switch to Manual for how long?", $(".sheet h2") ? $(".sheet h2").textContent : "no question");
+  const beforeManual = calls.length;
+  act("choose", "60").click();
+  await tick();
+  await tick();
+  check("live: Switch to Manual keeps the schedule's scene on, now in Manual, and the cover goes",
+    calls.slice(beforeManual).some((x) => x.service === "show_saved_effect" && x.data.effect_id === 9) && heading() === "CHRISTMAS" && /set by hand/.test(stateLine()) && !cover() && !sliders()[0].disabled,
+    `${JSON.stringify(calls.slice(beforeManual))} ${heading()} ${stateLine()}`);
+  act("mode-schedule").click();
+  await tick();
+  await tick();
+  STATE.control.window = { effect: "CHRISTMAS", effect_id: 9, end: inHours(2), all_day: false };
+  STATE.control.lit = true;
+  page.hass = { ...hass, states: { ...hass.states, "light.porch": { ...hass.states["light.porch"], state: "on", last_updated: "live-2" } } };
+  await tick();
+  await tick();
+  const sent = calls.length;
+  act("scene", 7).click();
+  await tick();
+  check("live: a scene on Schedule asks how long first, and the preview stays on what the lights show",
+    $(".sheet h2").textContent === "Show HALLOWEEN for how long?" && calls.length === sent && heading() === "CHRISTMAS", `${$(".sheet h2") ? $(".sheet h2").textContent : "no question"} ${heading()}`);
+  act("choose", "60").click();
+  await tick();
+  await tick();
+  check("live: choosing how long shows the scene on the lights", calls.slice(sent).some((x) => x.service === "show_saved_effect" && x.data.effect_id === 7) && heading() === "HALLOWEEN" && /set by hand/.test(stateLine()),
+    `${JSON.stringify(calls.slice(sent))} ${heading()} ${stateLine()}`);
+  check("live: in Manual the controls work, with no cover", !sliders()[0].disabled && !cover());
+  const beforeSlide = calls.length;
+  await type(sliders()[0], "100");
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  const slid = calls.slice(beforeSlide).find((x) => x.service === "show_pattern");
+  check("live: in Manual, moving brightness changes the lights, and the scene keeps its name", !!slid && slid.data.brightness === 100 && heading() === "HALLOWEEN",
+    `${JSON.stringify(calls.slice(beforeSlide))} ${heading()}`);
+  act("tab", "scenes").click();
+  await tick();
+  act("open", 7).click();
+  await tick();
+  await tick();
+  const fromScenes = calls.at(-1);
+  act("tab", "live").click();
+  await tick();
+  check("live: after a scene is shown from the Scenes tab, Live shows that scene's own brightness again, not the earlier change",
+    fromScenes.service === "show_saved_effect" && fromScenes.data.effect_id === 7 && heading() === "HALLOWEEN" && sliders()[0].value !== "100",
+    `${JSON.stringify(fromScenes)} ${heading()} ${sliders()[0].value}`);
+  act("scene", 9).click();
+  await tick();
+  await tick();
+  check("live: in Manual a scene shows straight away", !$(".sheet") && calls.at(-1).service === "show_saved_effect" && calls.at(-1).data.effect_id === 9 && heading() === "CHRISTMAS",
+    `${JSON.stringify(calls.at(-1))} ${heading()}`);
+  act("mode-schedule").click();
+  await tick();
+  await tick();
+  check("live: back on Schedule, it shows what the schedule shows again", heading() === "CHRISTMAS" && /from the schedule/.test(stateLine()) && sliders()[0].disabled && !!cover(), `${heading()} ${stateLine()}`);
+  const listStyle = getComputedStyle($(".entity-list"));
+  check("live: the entity list stops at 250 pixels and scrolls past that", listStyle.maxHeight === "250px" && listStyle.overflowY === "auto", `${listStyle.maxHeight} ${listStyle.overflowY}`);
+  STATE.control = kept;
+}
+
+async function testAnimations() {
+  const page = makePage();
+  page.hass = hass;
+  await tick();
+  await tick();
+  const { $$ } = inside(page);
+  $$('[data-act="tab"]').find((b) => b.dataset.key === "scenes").click();
+  await tick();
+  $$('[data-act="open"]').find((b) => b.dataset.key === "new").click();
+  await tick();
+  page._s.playing = false;
+  Object.assign(page._s.draft, { speed: 255, brightness: 255, colors: [{ color: "#ff0000", dots: 3 }, { color: "#00ff00", dots: 3 }, { color: "#0000ff", dots: 3 }] });
+  const frame = (mode, t) => {
+    page._s.draft.mode = mode;
+    page._t = t;
+    page._paintedKey = null;
+    page._paintStage();
+    return $$(".stage .led").map((d) => `${d.style.background}|${d.style.opacity}`);
+  };
+  const times = [0, 17, 33, 61, 97, 150, 230];
+  const looks = MODES.map((mode) => times.map((t) => frame(mode, t).join(",")).join("/"));
+  check("animation: each of the 21 pattern modes moves differently", MODES.length === 21 && new Set(looks).size === 21,
+    MODES.filter((m, k) => looks.indexOf(looks[k]) !== k).join());
+  const nextStep = (mode) => {
+    const first = frame(mode, 10);
+    let t = 10;
+    while (frame(mode, t).join() === first.join() && t < 300) t += 0.1;
+    return [first, frame(mode, t)];
+  };
+  const [f1, f2] = nextStep("chase_forward");
+  check("animation: Chase forward moves the pattern one light towards the end", f2.slice(1).join() === f1.slice(0, -1).join());
+  const [b1, b2] = nextStep("chase_backward");
+  check("animation: Chase backward moves it one light towards the start", b2.slice(0, -1).join() === b1.slice(1).join());
+  const out = frame("chase_middle_to_out", 23);
+  check("animation: middle to out is the same on both sides of the middle", out.join() === [...out].reverse().join());
+  const fades = times.map((t) => Math.max(...frame("fade", t).map((x) => Number(x.split("|")[1]) || 0)));
+  check("animation: Fade dims the lights all the way to dark and back up", Math.min(...fades) === 0 && Math.max(...fades) >= 0.9, fades.join());
+  check("animation: Static stands still", frame("static", 0).join() === frame("static", 77).join());
+  const twinkles = Array.from({ length: 40 }, (_, k) => frame("twinkle_fade", k * 10));
+  const offShare = twinkles.flat().filter((x) => x.startsWith("|")).length / twinkles.flat().length;
+  const blended = twinkles.flat().some((x) => { const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(x); return m && [m[1], m[2], m[3]].filter((v) => Number(v) > 60).length >= 2; });
+  check("animation: Twinkle fade blinks lights fully off and on, about a third off at a time, while colours blend into each other",
+    offShare > 0.2 && offShare < 0.5 && blended && twinkles[0].some((_, i) => twinkles.some((f) => f[i].startsWith("|")) && twinkles.some((f) => f[i].endsWith("|1"))), `${offShare} ${blended}`);
+  page._s.draft.colors = [{ color: "#ff0000", dots: 3 }];
+  const solid = frame("solid_fade", 0);
+  check("animation: Solid fade lights every light in one colour", solid.every((x) => x === solid[0]) && solid[0].startsWith("rgb(255, 0, 0)"), solid[0]);
+}
+
+async function testSceneMatch() {
+  const page = makePage();
+  await tick();
+  await tick();
+  const { $, $$ } = inside(page);
+  const act = (name, key) => $$(`[data-act="${name}"]`).find((b) => key === undefined || b.dataset.key === String(key));
+  const year = new Date().getFullYear();
+  const dates = (month, day) => Object.fromEntries([0, 1, 2, 3].map((n) => [year + n, `${year + n}-${month}-${day}`]));
+  page._data.holidays = [...page._data.holidays,
+    { key: "christmas_eve", name: "Christmas Eve", group: "US holidays", dates: dates("12", "24") },
+    { key: "halloween", name: "Halloween", group: "US holidays", dates: dates("10", "31") },
+    { key: "canada_day", name: "Canada Day", group: "Other days", dates: dates("07", "01") }];
+  act("tab", "schedule").click();
+  await tick();
+  act("new-schedule").click();
+  await tick();
+  act("date-mode", "holiday").click();
+  await tick();
+  const effect = () => $('[data-in="drawer-effect"]').value;
+  await choose($('[data-in="drawer-holiday"]'), "halloween");
+  check("schedule match: choosing a holiday picks the scene with its name", effect() === "HALLOWEEN", effect());
+  await choose($('[data-in="drawer-holiday"]'), "christmas_eve");
+  check("schedule match: a scene named after part of the holiday counts too", effect() === "CHRISTMAS", effect());
+  await choose($('[data-in="drawer-holiday"]'), "easter");
+  check("schedule match: a holiday without a scene leaves the effect as it is", effect() === "CHRISTMAS", effect());
+  await choose($('[data-in="drawer-effect"]'), "HALLOWEEN");
+  await choose($('[data-in="drawer-holiday"]'), "canada_day");
+  check("schedule match: an effect picked by hand stays", effect() === "HALLOWEEN", effect());
+  act("save-schedule").click();
+  await tick();
+  check("schedule match: the picked effect is what's saved", calls.at(-1).data.effect === "HALLOWEEN" && calls.at(-1).data.holiday === "canada_day", JSON.stringify(calls.at(-1)));
+}
+
 async function testHouse() {
   houseInfo = null;
   const page = makePage();
@@ -1172,6 +1363,9 @@ async function run() {
     await testBackup();
     await testHouse();
     await testEntities();
+    await testSceneMatch();
+    await testLive();
+    await testAnimations();
     await testUnreachable();
   }
 }

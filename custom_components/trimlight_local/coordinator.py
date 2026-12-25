@@ -809,19 +809,21 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
         off: TimeSetting,
         holiday: HolidayRule | None = None,
         replaces: str | None = None,
+        replace: bool = False,
     ) -> int | None:
         """Add a schedule (schedule_id None) or change one; returns its id.
 
         Times may follow sunrise or sunset. With `holiday`, the dates are the nights around the holiday's next occurrence
         that doesn't overlap another schedule, and they move on each year. When those dates can't be written yet without
         lighting the schedule early, Home Assistant holds the schedule instead, and None is returned. `replaces` is a
-        waiting schedule this one takes the place of.
+        waiting schedule this one takes the place of. With `replace`, schedules that already have some of the dates make
+        room: they are shortened, split or deleted, and a holiday schedule waits for a year its nights are free.
         """
         replaced = None
         if replaces is not None and (replaced := self.holidays.waiting.pop(replaces, None)) is None:
             raise ServiceValidationError(f"There is no waiting schedule {replaces}")
         try:
-            result = await self._async_set_calendar_schedule(schedule_id, effect, start, end, on, off, holiday)
+            result = await self._async_set_calendar_schedule(schedule_id, effect, start, end, on, off, holiday, replace)
         except Exception:
             if replaced is not None:
                 self.holidays.waiting[replaces] = replaced
@@ -832,11 +834,20 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
         return result
 
     async def _async_set_calendar_schedule(
-        self, schedule_id: int | None, effect: str, start: date | None, end: date | None, on: TimeSetting, off: TimeSetting, holiday: HolidayRule | None
+        self,
+        schedule_id: int | None,
+        effect: str,
+        start: date | None,
+        end: date | None,
+        on: TimeSetting,
+        off: TimeSetting,
+        holiday: HolidayRule | None,
+        replace: bool = False,
+        ignore: int | None = None,
     ) -> int | None:
         data = self._require_data()
-        others = [s for s in data.calendar if s.id != schedule_id]
-        if schedule_id is not None and len(others) == len(data.calendar):
+        others = [s for s in data.calendar if s.id not in (schedule_id, ignore)]
+        if schedule_id is not None and all(s.id != schedule_id for s in data.calendar):
             raise ServiceValidationError(f"There is no schedule {schedule_id}")
         if schedule_id is None and len(data.calendar) >= MAX_CALENDAR_SCHEDULES:
             raise ServiceValidationError(f"The controller holds at most {MAX_CALENDAR_SCHEDULES} schedules")
@@ -857,13 +868,17 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
         if start is None or end is None:
             raise ServiceValidationError("Give the schedule's dates, or a holiday")
         days = schedule_days((start.month, start.day), (end.month, end.day))
-        if clash := next((s for s in others if days & schedule_days(s.start, s.end)), None):
-            raise ServiceValidationError(f"Schedule {clash.id} already covers some of those dates; the controller allows one schedule per date")
+        clashes = [s for s in others if days & schedule_days(s.start, s.end)]
+        if clashes and not replace:
+            raise ServiceValidationError(f"Schedule {clashes[0].id} already covers some of those dates; the controller allows one schedule per date")
         times = window_times(self.hass, on, off, next_schedule_day(days, now().date()))
         if times is None:
             raise ServiceValidationError("The sun does not rise or set at Home Assistant's location on those dates")
         if (start.month, start.day) == (end.month, end.day) and times[0] == times[1]:
             raise ServiceValidationError("A one-day schedule needs different on and off times")
+        if clashes:
+            await self._async_make_room(clashes, days, schedule_id)
+            data = self._require_data()
         new = schedule_id is None
         schedule = CalendarSchedule(
             next_free_id(s.id for s in data.calendar) if new else schedule_id,
@@ -883,6 +898,32 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
         elif self.holidays.calendar.pop(schedule.id, None) is not None:
             await self.holidays.async_save()
         return schedule.id
+
+    async def _async_make_room(self, clashes: list[CalendarSchedule], days: set[int], schedule_id: int | None) -> None:
+        """Take these days from the schedules that have them: a holiday schedule waits, others keep what is left, if anything."""
+        data = self._require_data()
+        plan = [(s, None if s.id in self.holidays.calendar else uncovered_runs(s.start, s.end, days)) for s in clashes]
+        plan.sort(key=lambda step: bool(step[1]))
+        needed = len(data.calendar) + (schedule_id is None) + sum(len(runs) - 1 if runs else -1 for _, runs in plan)
+        if needed > MAX_CALENDAR_SCHEDULES:
+            raise ServiceValidationError(f"The controller holds at most {MAX_CALENDAR_SCHEDULES} schedules, so there is no room to split schedule {plan[-1][0].id}")
+        held = False
+        for schedule, runs in plan:
+            if runs is None:
+                await self._async_hold(schedule)
+                held = True
+            elif not runs:
+                await self.async_delete_calendar_schedule(schedule.id)
+            else:
+                if (effect := self.saved_effect_name(schedule.effect_id)) is None:
+                    raise ServiceValidationError(f"Schedule {schedule.id} shows an effect that isn't saved on the controller")
+                on, off = self._time_settings(schedule)
+                for n, (first, last) in enumerate(runs):
+                    await self._async_set_calendar_schedule(
+                        schedule.id if n == 0 else None, effect, date(_SCHEDULE_YEAR, *first), date(_SCHEDULE_YEAR, *last), on, off, None, ignore=schedule_id
+                    )
+        if held:
+            await self.holidays.async_save()
 
     def _holiday_target(self, rule: HolidayRule, today: date, ident: str) -> tuple[date, date]:
         if rule.holiday not in HOLIDAYS or not self.holiday_dates.available(rule.holiday):
@@ -1497,6 +1538,27 @@ def schedule_days(start: tuple[int, int], end: tuple[int, int]) -> set[int]:
     except ValueError as err:
         raise ServiceValidationError(f"Not a calendar date: {err}") from err
     return set(range(first, last + 1)) if first <= last else set(range(first, 366)) | set(range(last + 1))
+
+
+def uncovered_runs(start: tuple[int, int], end: tuple[int, int], taken: set[int]) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """The first and last month and day of each stretch of a calendar schedule's nights that `taken` leaves, in its own order."""
+    first = date(_SCHEDULE_YEAR, *start).timetuple().tm_yday - 1
+    runs: list[list[int]] = []
+    for n in range(len(schedule_days(start, end))):
+        day = (first + n) % 366
+        if day in taken:
+            if runs and runs[-1]:
+                runs.append([])
+        elif runs:
+            runs[-1].append(day)
+        else:
+            runs.append([day])
+
+    def month_day(day: int) -> tuple[int, int]:
+        when = date(_SCHEDULE_YEAR, 1, 1) + timedelta(days=day)
+        return when.month, when.day
+
+    return [(month_day(run[0]), month_day(run[-1])) for run in runs if run]
 
 
 def _same_days(a: int, b: int) -> bool:

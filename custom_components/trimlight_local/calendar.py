@@ -18,6 +18,7 @@ from .const import (
     ATTR_HOLIDAY_END_OFFSET,
     ATTR_HOLIDAY_START_OFFSET,
     ATTR_WAITING_ID,
+    ATTR_REPLACE,
     ATTR_OFF_OFFSET,
     ATTR_OFF_SUN,
     ATTR_OFF_TIME,
@@ -54,6 +55,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TrimlightConfigEntry, as
             vol.Optional(ATTR_HOLIDAY_START_OFFSET, default=0): HOLIDAY_OFFSET,
             vol.Optional(ATTR_HOLIDAY_END_OFFSET, default=0): HOLIDAY_OFFSET,
             vol.Optional(ATTR_WAITING_ID): cv.string,
+            vol.Optional(ATTR_REPLACE, default=False): cv.boolean,
             vol.Exclusive(ATTR_ON_TIME, "on"): cv.time,
             vol.Exclusive(ATTR_ON_SUN, "on"): vol.In(SUN_EVENTS),
             vol.Optional(ATTR_ON_OFFSET, default=0): SUN_OFFSET,
@@ -99,11 +101,12 @@ class TrimlightScheduleCalendar(TrimlightEntity, CalendarEntity):
         holiday_start_offset: int = 0,
         holiday_end_offset: int = 0,
         waiting_id: str | None = None,
+        replace: bool = False,
     ) -> None:
         on = time_setting(on_time, on_sun, on_offset, "on")
         off = time_setting(off_time, off_sun, off_offset, "off")
         rule = None if holiday is None else HolidayRule(holiday, holiday_start_offset, holiday_end_offset)
-        await self.coordinator.async_set_calendar_schedule(schedule_id, effect, start_date, end_date or start_date, on, off, rule, waiting_id)
+        await self.coordinator.async_set_calendar_schedule(schedule_id, effect, start_date, end_date or start_date, on, off, rule, waiting_id, replace)
 
     async def async_delete_schedule(self, schedule_id: int) -> None:
         await self.coordinator.async_delete_calendar_schedule(schedule_id)

@@ -96,7 +96,7 @@ Tested with Home Assistant 2026.10 and 2026.11.
   - `start_music`: one of the 18 music effects, driven by the controller's audio input. Colour, length and sensitivity are optional and keep the controller's current settings.
   - `show_saved_effect`: shows a saved effect by its slot number (`effect_id`).
 - **Follow music** switch and **Music delay** setting: see [Music played through Home Assistant](#music-played-through-home-assistant).
-- **Actions on the calendar**: `set_schedule` adds a schedule, or changes one when given its `schedule_id`; `delete_schedule` deletes one.
+- **Actions on the calendar**: `set_schedule` adds a schedule, or changes one when given its `schedule_id`; `delete_schedule` deletes one. With `replace: true`, schedules that already have some of the dates make room: they are shortened, split or deleted, and one that follows a holiday skips those nights that year.
 - **Light attributes**:
   - `overlays`: which saved effects have lightning or snow;
   - `combined_effect` and `combined_effect_interval`: the combined effect's contents and timing.
@@ -266,15 +266,18 @@ The integration adds **Trimlight** to the sidebar, a local stand-in for the phon
 - **At the top**:
   - **Off**, **Manual** and **Schedule**.
     - **Off** turns the lights off and pauses the schedules, for example while you're away, until you select Manual or Schedule.
-    - **Manual** asks how long: 30 minutes, 1, 2 or 4 hours, until the schedule changes, or until you change it. It starts with the scene or effect you picked, if any. A timed choice runs its full length, even past a schedule's own on or off time.
+    - **Manual** asks how long: 30 minutes, 1, 2 or 4 hours, until the schedule changes, or until you change it. On Effects and Scenes it starts with the effect or scene you picked, if any; on Live it keeps what is showing. A timed choice runs its full length, even past a schedule's own on or off time.
     - **Schedule** hands the lights back to the schedules.
   - The tabs: **Live**, **Effects**, **Music**, **Scenes**, **Schedule** and **Device**.
   - **⋮** has **Help**, which can start the walkthrough again, and links to the Device tab and to the integration. A short walkthrough shows the first time each Home Assistant user opens the page.
   - A line under the tabs says what is running: the schedule, a Manual change with a countdown of the time left, music, the lights being off, or a change made in the Trimlight app, with a button to the schedule or music, or back to the schedule.
   - If Home Assistant has been updated since the page was opened, a note at the top says to reload it.
   - Leaving the page while the lights are on Manual, after you switched them from Schedule, asks first: back to schedule, leave them on, or stay. Closing the tab gets the browser's own question, and the browser's back button a reminder afterwards with **Back to schedule**.
-- **The preview** shows the house at night with the lights as they are now, dark when they are off. Drag it to turn the house, or use **Front** and **Back**. It is approximate: the controller's own animation isn't known in detail. The pencil changes the house (see [Your own house in the preview](#your-own-house-in-the-preview)).
-- **Live**, where the page opens: the preview, what is showing, and its brightness, speed and segment size, with **Browse effects**, lightning or snow, **Save as scene** and **Apply to lights**. Below: this month's and the coming scenes, tonight's schedule, and the controller's Home Assistant entities; select one to open its details.
+- **The preview** shows the house at night with the lights as they are now, dark when they are off. Drag it to turn the house, or use **Front** and **Back**. It is approximate: Twinkle fade is timed from real lights, and the other animations are a close guess. The pencil changes the house (see [Your own house in the preview](#your-own-house-in-the-preview)).
+- **Live**, where the page opens: the preview and what the lights are showing now, with its brightness, speed and segment size, **Browse effects**, lightning or snow, and **Save as scene**.
+  - On Manual, everything changes the lights straight away: the sliders, lightning or snow, and a scene below.
+  - On Schedule or Off, nothing here changes the lights. A cover over the settings says why, with **Switch to Manual** (or **Turn on**), which asks how long first and keeps the schedule's scene on. Selecting a scene below also asks how long, then shows it. While the lights follow music, the cover points to the Music tab.
+  - Below: this month's and the coming scenes, tonight's schedule, and the controller's Home Assistant entities in a short list that scrolls; select one to open its details.
 - **Effects**: all 180 built-in effects.
   - Search, filter by motion (snake, wave, comet…) or colour, and star favourites; favourites are kept in Home Assistant.
   - Tapping one picks it, and shows it on the lights while they are on Manual. Speed, length, brightness and direction sit beside it. **Save as scene** puts it in the controller's library so schedules can use it. The controller saves whatever is showing, so saving shows the effect; lights that were on Schedule go back to it afterwards.
@@ -288,11 +291,12 @@ The integration adds **Trimlight** to the sidebar, a local stand-in for the phon
 - **Schedule**:
   - **Daily schedules**: both daily schedules; select one to change it, with a 24-hour bar showing when it is on.
   - **Combined effect**: the saved effects it plays in turn, the minutes each plays, and a one-cycle timeline.
-  - Views: **Year** (each schedule as a bar across the year, coloured like its scene), **Month** (multi-day bars) and **List**. The list shows each schedule under its holiday, or its dates when it doesn't follow one, with its times, effect and any notes, such as the years a holiday schedule skips.
+  - Views: **Year** (each schedule as a bar across the year, coloured like its scene; a waiting holiday schedule is dashed, at its next nights), **Month** (multi-day bars) and **List**. The list shows each schedule under its holiday, or its dates when it doesn't follow one, with its times, effect and any notes, such as the years a holiday schedule skips.
   - Select a schedule to change it, or a day in the Month view to open its schedule or add one starting that day. **Add schedule** adds one too. The editor opens at the side. A new schedule starts at sunset and ends at midnight.
   - On and off times can be clock times or follow sunset or sunrise, with an offset before or after. Times, dates and offsets use Home Assistant's own time, date and offset controls.
   - **All day** runs a schedule from midnight at the start of its first date to midnight at the end of its last date. The controller stores it as 00:00 to 23:59, as the Trimlight app does, so the lights are off for the last minute of each day. Home Assistant's calendar shows these as all-day events.
-  - Dates can be the same every year, or follow a holiday such as Easter or Thanksgiving. The editor previews the coming three years and flags any that would overlap another schedule. Dates that are the same every year can't overlap another schedule, since the controller allows one schedule per date; the editor says which schedule is in the way and keeps Save off until the dates are clear.
+  - Dates can be the same every year, or follow a holiday such as Easter or Thanksgiving. Choosing a holiday picks the scene with its name, if there is one and no effect was picked yet. The editor previews the coming three years and flags any that would overlap another schedule.
+  - The controller allows one schedule per date. Saving dates another schedule already has asks before overwriting it, and says what happens to it: it's shortened, split in two or deleted, or, if it follows a holiday, it skips that year.
 - **Device**:
   - The controllers, and this controller's Home Assistant entities.
   - The controller's name (the name the phone app shows).

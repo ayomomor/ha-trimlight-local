@@ -339,7 +339,7 @@ export function createHouse3d(loaded) {
         const [hex, level] = light;
         colour.set(hex);
         glowColours.set([colour.r * level, colour.g * level, colour.b * level], i * 3);
-        bulbs.setColorAt(i, colour.lerp(unlit, 1 - Math.min(1, 0.35 + level)));
+        bulbs.setColorAt(i, colour.lerp(unlit, 1 - Math.min(1, 0.1 + 0.9 * level)));
       });
       bulbs.instanceColor.needsUpdate = true;
       glowGeometry.attributes.color.needsUpdate = true;

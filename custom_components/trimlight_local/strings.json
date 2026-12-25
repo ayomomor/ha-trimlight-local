@@ -268,6 +268,10 @@
         "waiting_id": {
           "name": "Waiting schedule",
           "description": "A holiday schedule Home Assistant is holding off the controller, which this one replaces. The Trimlight page fills this in."
+        },
+        "replace": {
+          "name": "Replace",
+          "description": "When other schedules already have some of these dates, shorten, split or delete them to make room, instead of failing. A holiday schedule in the way skips those nights and lights again the next year they're free."
         }
       }
     },
