@@ -411,7 +411,9 @@
         "full_strobe": "Full strobe",
         "twinkle": "Twinkle",
         "firework": "Firework",
-        "inside_out": "Inside out"
+        "inside_out": "Inside out",
+        "dissolve": "Dissolve",
+        "juggle": "Juggle"
       }
     },
     "overlay": {

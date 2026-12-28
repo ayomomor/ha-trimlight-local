@@ -164,7 +164,8 @@ class EncodingTests(unittest.TestCase):
         self.assertEqual(trimlight.SyncState.from_data(bytes(23) + b"\x05").library, ())
 
     def test_effect_tables(self):
-        self.assertEqual((len(effects.BUILTIN_EFFECTS), len(effects.CUSTOM_MODES_V1), len(effects.CUSTOM_MODES_V2)), (180, 18, 21))
+        self.assertEqual((len(effects.BUILTIN_EFFECTS), len(effects.CUSTOM_MODES_V1), len(effects.CUSTOM_MODES_V2)), (180, 18, 23))
+        self.assertEqual(effects.CUSTOM_MODES_V2[20:], ("INSIDE OUT", "DISSOLVE", "JUGGLE"))
         self.assertEqual(len(set(effects.BUILTIN_EFFECTS)), 180)
 
     def test_encode_segments(self):

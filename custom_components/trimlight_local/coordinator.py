@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from .backup import FORMAT, VERSION, calendar_of, combined_of, controller_copy, daily_of, differences, led_of, library_of, look_key, overlays_of
 from .const import COMBINED_EFFECT_NAME, CONF_CHECK_CONTENTS, CONF_DEVICE_CODE, DEFAULT_PIXEL_LEN, DEFAULT_SPEED, DOMAIN, SCAN_INTERVAL
 from .control import BY_APP, BY_SCHEDULE, BY_YOU, DEFAULT_HOLD_MINUTES, HOLD_CHOICES, Hold, Window, lit_window, next_change
-from .effects import BUILTIN_EFFECTS
+from .effects import BUILTIN_EFFECTS, CUSTOM_MODES_V2
 from .music import FollowSettings, MusicFollower
 from .holiday_rules import HOLIDAYS, HolidayDates, HolidayRule, HolidayRules, WaitingSchedule, holiday_name, is_us_holiday
 from .repairs import note_reachable, note_unreachable
@@ -32,6 +32,7 @@ from .trimlight import (
     CATEGORY_CUSTOM,
     CATEGORY_MUSIC,
     COMBINED_EFFECT_ID,
+    EXTRA_MODES_MCU_VERSION,
     MAX_CALENDAR_SCHEDULES,
     MAX_LIBRARY_EFFECTS,
     MAX_PORT_DOT,
@@ -713,7 +714,16 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
         await _run(self.client.preview_builtin(mode, brightness=brightness, speed=speed, pixel_len=pixel_len, reverse=reverse))
         self._assume(CurrentEffect(CATEGORY_BUILTIN, mode, speed, brightness, pixel_len, reverse, b""))
 
+    def pattern_modes(self) -> tuple[str, ...]:
+        mcu = self.data.mcu_version if self.data is not None else None
+        return CUSTOM_MODES_V2 if mcu is not None and mcu & 0xFFF >= EXTRA_MODES_MCU_VERSION else CUSTOM_MODES_V2[:-2]
+
+    def _check_mode(self, mode: int) -> None:
+        if len(self.pattern_modes()) <= mode < len(CUSTOM_MODES_V2):
+            raise ServiceValidationError(f"This controller's firmware doesn't have {CUSTOM_MODES_V2[mode].capitalize()}; it needs a firmware update")
+
     async def async_show_pattern(self, mode: int, speed: int, brightness: int, segments: bytes) -> None:
+        self._check_mode(mode)
         await self._ensure_manual()
         await _run(self.client.preview_custom(mode, speed, brightness, segments))
         self._assume(CurrentEffect(CATEGORY_CUSTOM, mode, speed, brightness, 0, False, segments))
@@ -750,6 +760,8 @@ class TrimlightCoordinator(DataUpdateCoordinator[SyncState]):
     async def async_save_effect(self, name: str, effect: LibraryEffect) -> None:
         """Save `effect` in the controller's library as `name`, replacing a saved effect of that name."""
         data = self._require_data()
+        if effect.category == CATEGORY_CUSTOM:
+            self._check_mode(effect.mode)
         existing = next((e for e in data.library if e.name == name), None)
         if existing is None and len(data.library) >= MAX_LIBRARY_EFFECTS:
             raise ServiceValidationError(f"The controller holds at most {MAX_LIBRARY_EFFECTS} saved effects")

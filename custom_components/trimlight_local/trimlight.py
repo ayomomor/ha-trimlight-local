@@ -415,6 +415,8 @@ class OverlayKind(IntEnum):
 
 # MCU firmware below this (low 12 bits of the version) has only lightning, set with sub 0x1a.
 OVERLAY_MCU_VERSION = 60
+# MCU firmware below this (low 12 bits of the version) lacks the last two pattern modes, Dissolve and Juggle.
+EXTRA_MODES_MCU_VERSION = 68
 
 
 @dataclass(frozen=True)

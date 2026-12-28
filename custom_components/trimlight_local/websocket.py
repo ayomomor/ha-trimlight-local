@@ -23,7 +23,7 @@ from .music import DELAY_RANGE_MS
 from .coordinator import ALL_DAY, TrimlightCoordinator, writable_from
 from .holiday_rules import HOLIDAYS, HolidayRule
 from .sun import SunTime, now, window_times
-from .effects import BUILTIN_EFFECTS, CUSTOM_MODES_V2
+from .effects import BUILTIN_EFFECTS
 from .trimlight import (
     CATEGORY_BUILTIN,
     CATEGORY_CUSTOM,
@@ -293,7 +293,7 @@ def describe(coordinator: TrimlightCoordinator, entity_ids: dict[str, str]) -> d
         "entities": entity_ids,
         "switch_state": SwitchState(data.switch_state).name.lower() if data.switch_state in SwitchState._value2member_map_ else None,
         "control": coordinator.control_summary(),
-        "modes": [{"key": key, "name": name.capitalize()} for key, name in zip(_MODE_KEYS, CUSTOM_MODES_V2)],
+        "modes": [{"key": key, "name": name.capitalize()} for key, name in zip(_MODE_KEYS, coordinator.pattern_modes())],
         "repeats": list(REPEATS),
         "combined_name": COMBINED_EFFECT_NAME,
         "builtins": list(BUILTIN_EFFECTS),

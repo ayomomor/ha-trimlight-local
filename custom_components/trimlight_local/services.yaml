@@ -46,6 +46,8 @@ show_pattern:
             - twinkle
             - firework
             - inside_out
+            - dissolve
+            - juggle
     colors:
       required: true
       example: '["red", "white", [0, 0, 255]]'

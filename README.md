@@ -115,7 +115,7 @@ data:
   brightness: 200
 ```
 
-`mode` is one of the 21 pattern modes, for example `static`, `chase_forward`, `twinkle_fade`, `comet_middle_to_out`, `wave_backward`, `strobe`, `firework` or `inside_out`.
+`mode` is one of the 21 pattern modes, for example `static`, `chase_forward`, `twinkle_fade`, `comet_middle_to_out`, `wave_backward`, `strobe`, `firework` or `inside_out`. Controllers with newer firmware also have `dissolve` and `juggle`; on older firmware these give an error.
 
 `dots` is how many dots each colour covers. Give one number for all colours, or a list with one number per colour.
 
@@ -273,21 +273,11 @@ The integration adds **Trimlight** to the sidebar, a local stand-in for the phon
   - A line under the tabs says what is running: the schedule, a Manual change with a countdown of the time left, music, the lights being off, or a change made in the Trimlight app, with a button to the schedule or music, or back to the schedule.
   - If Home Assistant has been updated since the page was opened, a note at the top says to reload it.
   - Leaving the page while the lights are on Manual, after you switched them from Schedule, asks first: back to schedule, leave them on, or stay. Closing the tab gets the browser's own question, and the browser's back button a reminder afterwards with **Back to schedule**.
-- **The preview** shows the house at night with the lights as they are now, dark when they are off. Drag it to turn the house, or use **Front** and **Back**. It is approximate: Twinkle fade is timed from real lights, and the other animations are a close guess. The pencil changes the house (see [Your own house in the preview](#your-own-house-in-the-preview)).
+- **The preview** shows the house at night with the lights as they are now, dark when they are off. Drag it to turn the house, or use **Front** and **Back**. It is approximate: the pattern animations are timed from real lights, except Fade, which is a close guess, as are the built-in effects. The pencil changes the house (see [Your own house in the preview](#your-own-house-in-the-preview)).
 - **Live**, where the page opens: the preview and what the lights are showing now, with its brightness, speed and segment size, **Browse effects**, lightning or snow, and **Save as scene**.
   - On Manual, everything changes the lights straight away: the sliders, lightning or snow, and a scene below.
   - On Schedule or Off, nothing here changes the lights. A cover over the settings says why, with **Switch to Manual** (or **Turn on**), which asks how long first and keeps the schedule's scene on. Selecting a scene below also asks how long, then shows it. While the lights follow music, the cover points to the Music tab.
   - Below: this month's and the coming scenes, tonight's schedule, and the controller's Home Assistant entities in a short list that scrolls; select one to open its details.
-- **Effects**: all 180 built-in effects.
-  - Search, filter by motion (snake, wave, comet…) or colour, and star favourites; favourites are kept in Home Assistant.
-  - Tapping one picks it, and shows it on the lights while they are on Manual. Speed, length, brightness and direction sit beside it. **Save as scene** puts it in the controller's library so schedules can use it. The controller saves whatever is showing, so saving shows the effect; lights that were on Schedule go back to it afterwards.
-- **Music**: the 18 music effects, with colour, length and sensitivity, driven by the controller's own audio (AUX) input or by a speaker playing music through Home Assistant.
-- **Scenes**: the patterns and effects saved on the controller.
-  - Search, filter by this month, scheduled or not scheduled, and see them by the month their schedule runs. A pattern on the lights that isn't saved is offered for saving.
-  - Tapping a pattern opens it. While the lights are on Manual, it also shows on the lights straight away and your edits show live; while they are on Schedule, **Show on lights** or **Manual** shows it.
-  - Colours are tiles, with dot counts, a palette, any custom colour, and "no colour" for unlit dots. Drag a tile to move it along the lights, or drag a palette colour onto a tile to change it; on a phone, drag by the colour circle.
-  - Also here: animation, speed, brightness, lightning or snow, **New scene**, **Save**, rename and delete.
-  - Lightning and snow belong to a saved effect, so they only show when the controller plays that effect from its memory. Tapping a saved pattern plays it that way, and so does turning one on with Manual. Live edits are sent as a preview, which shows without its lightning or snow.
 - **Schedule**:
   - **Daily schedules**: both daily schedules; select one to change it, with a 24-hour bar showing when it is on.
   - **Combined effect**: the saved effects it plays in turn, the minutes each plays, and a one-cycle timeline.
@@ -297,6 +287,16 @@ The integration adds **Trimlight** to the sidebar, a local stand-in for the phon
   - **All day** runs a schedule from midnight at the start of its first date to midnight at the end of its last date. The controller stores it as 00:00 to 23:59, as the Trimlight app does, so the lights are off for the last minute of each day. Home Assistant's calendar shows these as all-day events.
   - Dates can be the same every year, or follow a holiday such as Easter or Thanksgiving. Choosing a holiday picks the scene with its name, if there is one and no effect was picked yet. The editor previews the coming three years and flags any that would overlap another schedule.
   - The controller allows one schedule per date. Saving dates another schedule already has asks before overwriting it, and says what happens to it: it's shortened, split in two or deleted, or, if it follows a holiday, it skips that year.
+- **Scenes**: the patterns and effects saved on the controller.
+  - Search, filter by this month, scheduled or not scheduled, and see them by the month their schedule runs. A pattern on the lights that isn't saved is offered for saving.
+  - Tapping a pattern opens it. While the lights are on Manual, it also shows on the lights straight away and your edits show live; while they are on Schedule, **Show on lights** or **Manual** shows it.
+  - Colours are tiles, with dot counts, a palette, any custom colour, and "no colour" for unlit dots. Drag a tile to move it along the lights, or drag a palette colour onto a tile to change it; on a phone, drag by the colour circle.
+  - Also here: animation, speed, brightness, lightning or snow, **New scene**, **Save**, rename and delete.
+  - Lightning and snow belong to a saved effect, so they only show when the controller plays that effect from its memory. Tapping a saved pattern plays it that way, and so does turning one on with Manual. Live edits are sent as a preview, which shows without its lightning or snow.
+- **Effects**: all 180 built-in effects.
+  - Search, filter by motion (snake, wave, comet…) or colour, and star favourites; favourites are kept in Home Assistant.
+  - Tapping one picks it, and shows it on the lights while they are on Manual. Speed, length, brightness and direction sit beside it. **Save as scene** puts it in the controller's library so schedules can use it. The controller saves whatever is showing, so saving shows the effect; lights that were on Schedule go back to it afterwards.
+- **Music**: the 18 music effects, with colour, length and sensitivity, driven by the controller's own audio (AUX) input or by a speaker playing music through Home Assistant.
 - **Device**:
   - The controllers, and this controller's Home Assistant entities.
   - The controller's name (the name the phone app shows).

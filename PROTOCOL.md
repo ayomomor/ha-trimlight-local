@@ -99,7 +99,7 @@ Custom patterns have 30 segments. Their format depends on the MCU firmware versi
 
 `count` is the number of dots the colour covers, 1..90 ("Color pixels is up to 90."); 0 marks an unused segment. `flag` is 1 in every segment the app writes, unused ones included, except for the editor's "no colour" swatch (black with a red X), which writes 0. What the controller does with flag 0 is not known *(inferred: no light)*.
 
-The app shows 18 custom modes for v1 firmware and 21 for v2. Mode 0 is `STATIC`. A new pattern starts as mode 0, speed 128, brightness 255, segment 0 = `05 ff 00 00 01`.
+MCU firmware below 60 (low 12 bits of the version) has 18 modes, with mode 5 `TWINKLE`; from 60 there are 21, with mode 5 `TWINKLE FADE` and 18 `TWINKLE`; from 68 there are 23, adding 21 `DISSOLVE` and 22 `JUGGLE`. Mode 0 is `STATIC`. A new pattern starts as mode 0, speed 128, brightness 255, segment 0 = `05 ff 00 00 01`.
 
 ### Library entry
 

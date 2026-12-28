@@ -1,7 +1,7 @@
 // A simulated Home Assistant, answering like the integration's trimlight_local/state command.
 const MODES = ["static", "chase_forward", "chase_backward", "chase_middle_to_out", "chase_out_to_middle", "twinkle_fade", "fade",
   "comet_forward", "comet_backward", "comet_middle_to_out", "comet_out_to_middle", "wave_forward", "wave_backward",
-  "wave_middle_to_out", "wave_out_to_middle", "strobe", "solid_fade", "full_strobe", "twinkle", "firework", "inside_out"];
+  "wave_middle_to_out", "wave_out_to_middle", "strobe", "solid_fade", "full_strobe", "twinkle", "firework", "inside_out", "dissolve", "juggle"];
 const BUILTINS = ["Rainbow Gradual Chase", "Rainbow Comet", "Rainbow Segment", "Rainbow Wave", "Rainbow Meteor", "Rainbow Gradual", "Rainbow Jump", "Rainbow Twinkle", "Rainbow Fade In Out", "Rainbow Rebound", "Red Stacking", "Green Stacking", "Blue Stacking", "Yellow Stacking", "Cyan Stacking", "Purple Stacking", "White Stacking", "Full Color Stack", "Red to Green Stack", "Green to Blue Stack", "Blue to Yellow Stack", "Yellow to Cyan Stack", "Cyan to Purple Stack", "Purple to White Stack", "Red Comet", "Green Comet", "Blue Comet", "Yellow Comet", "Cyan Comet", "Purple Comet", "White Comet", "Red Meteor", "Green Meteor", "Blue Meteor", "Yellow Meteor", "Cyan Meteor", "Purple Meteor", "White Meteor", "Red Wave", "Green Wave", "Blue Wave", "Yellow Wave", "Cyan Wave", "Purple Wave", "White Wave", "Red Green Wave", "Red Blue Wave", "Red Yellow Wave", "Red Cyan Wave", "Red Purple Wave", "Red White Wave", "Green Blue Wave", "Green Yellow Wave", "Green Cyan Wave", "Green Purple Wave", "Green White Wave", "Blue Yellow Wave", "Blue Cyan Wave", "Blue Purple Wave", "Blue White Wave", "Yellow Cyan Wave", "Yellow Purple Wave", "Yellow White Wave", "Cyan Purple Wave", "Cyan White Wave", "Purple White Wave", "Red Dot Pulse", "Green Dot Pulse", "Blue Dot Pulse", "Yellow Dot Pulse", "Cyan Dot Pulse", "Purple Dot Pulse", "White Dot Pulse", "Red Green Blank Pulse", "Green Blue Blank Pulse", "Blue Yellow Blank Pulse", "Yellow Cyan Blank Pulse", "Cyan Purple Blank Pulse", "Purple White Blank Pulse", "Red with Purple Pulse", "Green with Cyan Pulse", "Blue with Yellow Pulse", "Yellow with Blue Pulse", "Cyan with Green Pulse", "Purple with Purple Pulse", "Red Comet Rebound", "Green Comet Rebound", "Blue Comet Rebound", "Yellow Comet Rebound", "Cyan Comet Rebound", "Purple Comet Rebound", "White Comet Rebound", "Red Dot Rebound", "Green Dot Rebound", "Blue Dot Rebound", "Yellow Dot Rebound", "Cyan Dot Rebound", "Purple Dot Rebound", "White Dot Rebound", "Red Segment Rebound", "Green Segment Rebound", "Blue Segment Rebound", "Yellow Segment Rebound", "Cyan Segment Rebound", "Purple Segment Rebound", "White Segment Rebound", "Red Green Gradual Snake", "Red Blue Gradual Snake", "Red Yellow Gradual Snake", "Red Cyan Gradual Snake", "Red Purple Gradual Snake", "Red White Gradual Snake", "Green Blue Gradual Snake", "Green Yellow Gradual Snake", "Green Cyan Gradual Snake", "Green Purple Gradual Snake", "Green White Gradual Snake", "Blue Yellow Gradual Snake", "Blue Cyan Gradual Snake", "Blue Purple Gradual Snake", "Blue White Gradual Snake", "Yellow Cyan Gradual Snake", "Yellow Purple Gradual Snake", "Yellow White Gradual Snake", "Cyan Purple Gradual Snake", "Cyan White Gradual Snake", "Purple White Gradual Snake", "Red White Blank Snake", "Green White Blank Snake", "Blue White Blank Snake", "Yellow White Blank Snake", "Cyan White Blank Snake", "Purple White Blank Snake", "Green Yellow White Snake", "Red Green White Snake", "Red Yellow Snake", "Red White Snake", "Green White Snake", "Red Twinkle", "Green Twinkle", "Blue Twinkle", "Yellow Twinkle", "Cyan Twinkle", "Purple Twinkle", "White Twinkle", "Red Background Twinkle", "Green Background Twinkle", "Blue Background Twinkle", "Yellow Background Twinkle", "Cyan Background Twinkle", "Purple Background Twinkle", "Red White Background Twinkle", "Green White Background Twinkle", "Blue White Background Twinkle", "Yellow White Background Twinkle", "Cyan White Background Twinkle", "Purple White Background Twinkle", "White White Background Twinkle", "Red Breath", "Green Breath", "Blue Breath", "Yellow Breath", "Cyan Breath", "Purple Breath", "White Breath", "Red Yellow Fire", "Red Purple Fire", "Green Yellow Fire", "Green Cyan Fire", "Blue Purple Fire", "Blue Cyan Fire", "Red Strobe", "Green Strobe", "Blue Strobe", "Yellow Strobe", "Cyan Strobe", "Purple Strobe", "White Strobe", "Red Blue White Strobe", "Full Color Strobe"];
 const inHours = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
 const STATE = {
@@ -298,7 +298,7 @@ async function testPage() {
     await tick();
   };
 
-  check("page: six tabs, Live first", $$('[role="tab"]').map((t) => t.textContent).join() === "Live,Effects,Music,Scenes,Schedule,Device", $$('[role="tab"]').map((t) => t.textContent).join());
+  check("page: six tabs in the order Live, Schedule, Scenes, Effects, Music, Device", $$('[role="tab"]').map((t) => t.textContent).join() === "Live,Schedule,Scenes,Effects,Music,Device", $$('[role="tab"]').map((t) => t.textContent).join());
   check("page: opens on Live, with the preview", $('[data-act="tab"][aria-selected="true"]').dataset.key === "live" && !!$(".stage"));
   const withLight = (state, stamp) => ({ ...hass, states: { ...hass.states, "light.porch": { ...hass.states["light.porch"], state, last_updated: stamp } } });
   check("page: the top says the lights are on schedule, and what comes next",
@@ -1069,7 +1069,7 @@ async function testAnimations() {
   };
   const times = [0, 17, 33, 61, 97, 150, 230];
   const looks = MODES.map((mode) => times.map((t) => frame(mode, t).join(",")).join("/"));
-  check("animation: each of the 21 pattern modes moves differently", MODES.length === 21 && new Set(looks).size === 21,
+  check("animation: each of the 23 pattern modes moves differently", MODES.length === 23 && new Set(looks).size === 23,
     MODES.filter((m, k) => looks.indexOf(looks[k]) !== k).join());
   const nextStep = (mode) => {
     const first = frame(mode, 10);
@@ -1081,9 +1081,48 @@ async function testAnimations() {
   check("animation: Chase forward moves the pattern one light towards the end", f2.slice(1).join() === f1.slice(0, -1).join());
   const [b1, b2] = nextStep("chase_backward");
   check("animation: Chase backward moves it one light towards the start", b2.slice(0, -1).join() === b1.slice(1).join());
-  const out = frame("chase_middle_to_out", 23);
-  check("animation: middle to out is the same on both sides of the middle", out.join() === [...out].reverse().join());
-  const fades = times.map((t) => Math.max(...frame("fade", t).map((x) => Number(x.split("|")[1]) || 0)));
+  check("animation: middle to out and out to middle turn round every pattern length, so every two lengths are a mirror image",
+    ["chase_middle_to_out", "comet_middle_to_out", "wave_out_to_middle"].every((mode) => {
+      const f = frame(mode, 23);
+      return f.slice(0, 18).join() === f.slice(0, 18).reverse().join() && f.slice(18, 36).join() === f.slice(0, 18).join() && f.slice(0, 9).join() !== f.slice(9, 18).join();
+    }));
+  const stepTime = (speed) => {
+    page._s.draft.speed = speed;
+    const changeAfter = (t) => { const now = frame("chase_forward", t).join(); while (frame("chase_forward", t).join() === now && t < 300) t += 0.02; return t; };
+    const t1 = changeAfter(10);
+    return (changeAfter(t1) - t1) / 10;
+  };
+  const [fastStep, slowStep] = [stepTime(255), stepTime(0)];
+  page._s.draft.speed = 255;
+  check("animation: Chase steps one light about every 0.12 s at full speed and 0.25 s at the lowest, as filmed",
+    Math.abs(fastStep - 0.123) < 0.01 && Math.abs(slowStep - 0.253) < 0.015, `${fastStep} ${slowStep}`);
+  const insideAt = (step) => frame("inside_out", (step + 0.5) * 1.23).map((x) => x.split("|")[0]);
+  const [allRed, firstGreen] = [insideAt(4), insideAt(5)];
+  const greenAt = firstGreen.map((x, i) => (x.startsWith("rgb(0, 255, 0)") ? i % 9 : -1)).filter((x) => x >= 0);
+  check("animation: Inside out keeps the pattern in place and grows each colour from the middle of its blocks until it covers the string",
+    allRed.every((x) => x.startsWith("rgb(255, 0, 0)")) && greenAt.length >= 10 && greenAt.every((x) => x === 4 || x === 5)
+      && firstGreen.filter((x) => x.startsWith("rgb(255, 0, 0)")).length === 56 - greenAt.length, greenAt.join());
+  const juggling = Array.from({ length: 200 }, (_, k) => frame("juggle", k));
+  const groups = juggling.map((f) => ["255, 0, 0", "0, 255, 0", "0, 0, 255"].map((c) => f.map((x, i) => (x.startsWith(`rgb(${c})`) ? i : -1)).filter((i) => i >= 0)));
+  const atEnd = (c) => juggling.map((_, t) => t).filter((t) => groups[t][c].some((i) => i >= 54) && !groups[t - 1]?.[c].some((i) => i >= 54));
+  const [redEnds, greenEnds] = [atEnd(0), atEnd(1)];
+  check("animation: Juggle swings one short group of lights per colour along the string and back, each colour at its own pace",
+    groups.every((g) => g.every((lit) => lit.length <= 3 && (lit.length === 0 || lit.at(-1) - lit[0] <= 2))) && redEnds.length >= 2 && greenEnds.length >= 2
+      && redEnds[1] - redEnds[0] > greenEnds[1] - greenEnds[0] + 3, `${redEnds} / ${greenEnds}`);
+  const dissolving = Array.from({ length: 160 }, (_, k) => frame("dissolve", k * 0.5).map((x) => x.split("|")[0]));
+  const whole = dissolving.map((f) => (f.every((x) => x === f[0]) ? f[0] : null));
+  const wholeOrder = whole.filter((x, k) => x && x !== whole[k - 1]).map((x) => ({ "rgb(255, 0, 0)": "R", "rgb(0, 255, 0)": "G", "rgb(0, 0, 255)": "B" })[x] || "?").join("");
+  const patchy = dissolving.filter((f, k) => !whole[k]).map((f) => { const runs = f.filter((x, i) => x !== f[i - 1]).length; return f.length / runs; });
+  check("animation: Dissolve turns the whole string into each colour in turn, the next colour spreading in patches",
+    /RGB|GBR|BRG/.test(wholeOrder) && patchy.length > 20 && patchy.reduce((a, b) => a + b, 0) / patchy.length >= 4, `${wholeOrder} ${patchy.length}`);
+  const twinkling = Array.from({ length: 300 }, (_, k) => frame("twinkle", k * 2));
+  const twinkleLevels = twinkling.flat().map((x) => Number(x.split("|")[1]) || 0);
+  const twinkleLitShare = twinkleLevels.filter((v) => v > 0.5).length / twinkleLevels.length;
+  const twinkleFading = twinkleLevels.filter((v) => v > 0.1 && v < 0.9).length / twinkleLevels.length;
+  const coloursSeen = Array.from({ length: 56 }, (_, i) => new Set(twinkling.map((f) => f[i].split("|")[0]).filter((c) => /^rgb\((255, 0, 0|0, 255, 0|0, 0, 255)\)$/.test(c))).size);
+  check("animation: Twinkle fades lights slowly in and out at random, about half lit at a time, each taking different colours over a minute",
+    twinkleLitShare > 0.4 && twinkleLitShare < 0.65 && twinkleFading > 0.1 && coloursSeen.every((c) => c >= 2), `${twinkleLitShare.toFixed(2)} ${twinkleFading.toFixed(2)} ${Math.min(...coloursSeen)}`);
+  const fades = Array.from({ length: 121 }, (_, k) => Math.max(...frame("fade", k).map((x) => Number(x.split("|")[1]) || 0)));
   check("animation: Fade dims the lights all the way to dark and back up", Math.min(...fades) === 0 && Math.max(...fades) >= 0.9, fades.join());
   check("animation: Static stands still", frame("static", 0).join() === frame("static", 77).join());
   const twinkles = Array.from({ length: 40 }, (_, k) => frame("twinkle_fade", k * 10));
@@ -1091,9 +1130,44 @@ async function testAnimations() {
   const blended = twinkles.flat().some((x) => { const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(x); return m && [m[1], m[2], m[3]].filter((v) => Number(v) > 60).length >= 2; });
   check("animation: Twinkle fade blinks lights fully off and on, about a third off at a time, while colours blend into each other",
     offShare > 0.2 && offShare < 0.5 && blended && twinkles[0].some((_, i) => twinkles.some((f) => f[i].startsWith("|")) && twinkles.some((f) => f[i].endsWith("|1"))), `${offShare} ${blended}`);
-  page._s.draft.colors = [{ color: "#ff0000", dots: 3 }];
-  const solid = frame("solid_fade", 0);
-  check("animation: Solid fade lights every light in one colour", solid.every((x) => x === solid[0]) && solid[0].startsWith("rgb(255, 0, 0)"), solid[0]);
+  const bursts = Array.from({ length: 100 }, (_, k) => frame("firework", k));
+  const litShare = bursts.flat().filter((x) => !x.startsWith("|")).length / bursts.flat().length;
+  const flashThenColour = bursts[0].some((_, i) => bursts.some((f, k) => f[i].startsWith("rgb(255, 255, 255)")
+    && bursts.slice(k + 1, k + 6).some((g) => /^rgb\((255, 0, 0|0, 255, 0|0, 0, 255)\)/.test(g[i]))));
+  check("animation: Firework flashes white, then the burst takes a colour and fades out in sparks", flashThenColour && litShare > 0.15 && litShare < 0.55,
+    `${litShare} ${flashThenColour}`);
+  $$('[data-act="anim"]').find((b) => b.dataset.key === "full_strobe").click();
+  await tick();
+  const flashSwitch = () => $$('[data-act="real-flash"]')[0];
+  const flashNote = () => $$(".flash-note")[0];
+  const strobeRun = () => {
+    const states = Array.from({ length: 100 }, (_, k) => frame("full_strobe", k * 0.1))
+      .map((f) => (!f.every((x) => x === f[0]) ? "mixed" : f[0].startsWith("|") ? "." : f[0].split("|")[0]));
+    return { states, flashes: states.filter((x, k) => x !== "." && (k === 0 || states[k - 1] === ".")).length };
+  };
+  const slow = strobeRun();
+  check("animation: by default the preview slows a strobe to 3 flashes a second and says why, with a switch for the real speed",
+    !!flashSwitch() && flashSwitch().getAttribute("aria-checked") === "false" && !flashNote().hidden && /seizures/.test(flashNote().textContent) && slow.flashes <= 3,
+    `${flashSwitch() ? flashSwitch().getAttribute("aria-checked") : "no switch"} ${slow.flashes}`);
+  flashSwitch().click();
+  await tick();
+  const real = strobeRun();
+  check("animation: with Real flash speed on, Full strobe flashes the whole string in one colour about 12 times a second, changing colour every few flashes",
+    flashNote().hidden && !real.states.includes("mixed") && real.flashes >= 11 && real.flashes <= 15 && new Set(real.states.filter((x) => x !== ".")).size >= 2,
+    `${real.flashes} ${[...new Set(real.states)].join(" ")}`);
+  $$('[data-act="anim"]').find((b) => b.dataset.key === "static").click();
+  await tick();
+  check("animation: the flash speed switch only shows for strobes", !flashSwitch() && !flashNote());
+  const comet = frame("comet_forward", 23).map((x) => { const [c, o] = x.split("|"); return { c, o: Number(o) }; });
+  const fullComet = Math.max(...comet.map((x) => x.o));
+  const backs = comet.map((x, i) => (x.o < fullComet ? i : -1)).filter((i) => i >= 0 && i < comet.length - 2);
+  check("animation: Comet forward lights each colour fully except its last light, which trails behind dimmer",
+    backs.length >= 5 && backs.every((i) => [1, 2].every((d) => comet[i + d].c === comet[i].c && comet[i + d].o === fullComet)), JSON.stringify(comet.slice(0, 9)));
+  const solids = Array.from({ length: 121 }, (_, k) => frame("solid_fade", k));
+  const solidColours = new Set(solids.map((f) => f[0].split("|")[0]).filter(Boolean));
+  check("animation: Solid fade lights the whole string in one colour, fading out to dark before the next colour",
+    solids.every((f) => f.every((x) => x === f[0])) && solids[0][0].startsWith("rgb(255, 0, 0)") && solidColours.size >= 2 && solids.some((f) => f[0].startsWith("|")),
+    [...solidColours].join(" "));
 }
 
 async function testSceneMatch() {

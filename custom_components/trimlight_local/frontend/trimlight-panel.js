@@ -1,10 +1,10 @@
 /*
- * The Trimlight page (sidebar) for the Trimlight Edge (Local) integration: Live, Effects, Music, Scenes, Schedule and Device.
+ * The Trimlight page (sidebar) for the Trimlight Edge (Local) integration: Live, Schedule, Scenes, Effects, Music and Device.
  * Served and registered by the integration itself. It has no dependencies on the internet; the 3D preview's library is served by the integration too.
  */
 
 const DOMAIN = "trimlight_local";
-const PAGE_VERSION = "0.6.1";
+const PAGE_VERSION = "0.6.2";
 // The phone app's colour swatches, in its order. null is its "no colour" swatch, which leaves those dots unlit.
 const PALETTE = ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#7800ff", "#ff2600", "#ffffff", "#dc6414", "#ff0078", "#00ffff", "#000000", null];
 const NEW_PATTERN = { mode: "static", speed: 128, brightness: 255, colors: [{ color: "#ff0000", dots: 5 }] };
@@ -219,7 +219,7 @@ function aroundText(name, from, to) {
 /* The preview's animation of each mode, read from the mode's name. */
 const PATTERN_MOTIONS = ["static", "chase_forward", "chase_backward", "chase_middle_to_out", "chase_out_to_middle", "twinkle_fade", "fade",
   "comet_forward", "comet_backward", "comet_middle_to_out", "comet_out_to_middle", "wave_forward", "wave_backward", "wave_middle_to_out",
-  "wave_out_to_middle", "strobe", "solid_fade", "full_strobe", "twinkle", "firework", "inside_out"];
+  "wave_out_to_middle", "strobe", "solid_fade", "full_strobe", "twinkle", "firework", "inside_out", "dissolve", "juggle"];
 
 function motionOf(text, reverse = false) {
   const t = (text || "").toLowerCase();
@@ -261,12 +261,14 @@ function ledColour(look, i, t, n) {
   const dots = look.dots;
   const total = dots.reduce((a, b) => a + b, 0) || 1;
   const sec = t / 10;
-  const pace = 0.15 + (0.85 * Math.max(0, Math.min(255, look.speed || 0))) / 255;
-  // Twinkle fade filmed at speed 231 moves the pattern one 5-light block every 1.5 s; the other modes' timing is assumed from that beat.
-  const k = pace / 0.92;
+  // Chase filmed at full, about half and lowest speed: one light every 0.123 s, 0.139 s and 0.253 s, so speed matters little
+  // until the low end.
+  const k = 1 / (1 + 1.06 * (1 - Math.max(0, Math.min(255, look.speed || 0)) / 255) ** 3);
+  // Filmed near full speed: Comet and Wave move one light every 43 ms, and Twinkle fade jumps one 5-light block every 1.5 s.
+  // Modes not filmed yet borrow these timings.
   const beat = 1.5 / k;
-  const tick = 0.3 / k;
-  const steps = Math.floor(sec / tick);
+  const tick = 0.0434 / k;
+  const chaseTick = 0.123 / k;
   const bright = Math.max(0.15, look.brightness / 255);
   const at = (k) => {
     let rest = ((k % total) + total) % total;
@@ -295,16 +297,27 @@ function ledColour(look, i, t, n) {
   const mode = look.motion || "static";
   const [kind] = mode.split("_");
   const way = mode.slice(kind.length + 1);
-  const fromMiddle = Math.floor(Math.abs(i - (n - 1) / 2));
+  // Filmed on a real roof: middle to out and out to middle turn round every pattern length, not once at the middle of the string.
+  const inPair = ((i % (2 * total)) + 2 * total) % (2 * total);
+  const fromMiddle = inPair < total ? total - 1 - inPair : inPair - total;
+  const steps = Math.floor(sec / (kind === "chase" ? chaseTick : tick));
   const travel = { forward: i - steps, backward: i + steps, middle_to_out: fromMiddle - steps, out_to_middle: fromMiddle + steps }[way];
 
   if (kind === "chase") return show(at(travel).colour, 1);
-  if (mode === "inside_out") return show(at(fromMiddle).colour, fromMiddle < (sec / tick) % (n / 2 + 6) ? 1 : 0);
+  if (mode === "inside_out") {
+    // Filmed on a real roof: the pattern stays in place while each colour in turn grows from the middle of its own blocks, a light
+    // either side per Chase step, until it covers the string.
+    const per = Math.ceil(total / 2);
+    const step = Math.floor(sec / chaseTick);
+    const c = Math.floor(step / per) % colors.length;
+    const centre = dots.slice(0, c).reduce((a, b) => a + b, 0) + dots[c] / 2;
+    const d = (((i - centre) % total) + total) % total;
+    return show(Math.min(d, total - d) < (step % per) + 1 ? colors[c] : colors[(c - 1 + colors.length) % colors.length], 1);
+  }
   if (kind === "comet") {
     const b = at(travel);
-    const towardsEnd = way === "forward" || way === "middle_to_out";
-    const share = b.len <= 2 ? 1 : (towardsEnd ? b.p + 1 : b.len - b.p) / b.len;
-    return show(b.colour, share ** 2.2);
+    const fromBack = way === "forward" || way === "middle_to_out" ? b.p : b.len - 1 - b.p;
+    return show(b.colour, b.len < 2 ? 1 : fromBack === 0 ? (b.len < 4 ? 0.6 : 0.5) : fromBack === 1 && b.len >= 4 ? 0.85 : 1);
   }
   if (kind === "wave") {
     const b = at(travel);
@@ -326,39 +339,100 @@ function ledColour(look, i, t, n) {
     return show(colour, level * (lit(n0 - 1) + (lit(n0) - lit(n0 - 1)) * ramp));
   }
   if (mode === "twinkle") {
-    const slot = Math.floor(sec / ((0.75 / k) * (0.75 + 0.5 * noise(i, 4))) + noise(i, 3));
-    return show(at(i).colour, noise(i, slot) < 0.3 ? 1 : 0);
+    // Filmed on a real roof at full speed: each light fades in or out over about 1.5 s, stays lit or dark for a few seconds, and
+    // takes one of the colours at random; about half are lit at a time.
+    if (!real.length) return [null, 0];
+    const slot = (2 / k) * (0.8 + 0.4 * noise(i, 4));
+    const u = sec / slot + noise(i, 5) * 9;
+    const m = Math.floor(u);
+    const colourAt = (j) => (noise(i, j) < 0.55 ? real[Math.floor(noise(j, i + 17) * real.length)] : null);
+    const [a, b] = [colourAt(m - 1), colourAt(m)];
+    const f = Math.min(1, ((u - m) * slot) / (1.5 / k));
+    const w = f * f * (3 - 2 * f);
+    if (a && b) return show(a === b ? a : mixColour(a, b, w), 1);
+    return a ? show(a, 1 - w) : show(b, w);
+  }
+  if (mode === "juggle") {
+    // Filmed on a real roof, likely at about half speed: each colour is a short group of lights swinging along the string and back,
+    // the first colour every 8.6 s and the second every 7.5 s, so the groups keep crossing in new places.
+    let best = [null, 0];
+    real.forEach((colour, j) => {
+      const swing = ((60 / (7 + j)) * 0.884) / k;
+      const pos = ((n - 1) / 2) * (1 + Math.sin((2 * Math.PI * sec) / swing + j * Math.PI));
+      const level = 1 - Math.abs(i - pos) / 1.5;
+      if (level > best[1]) best = [colour, level];
+    });
+    return show(best[0], best[1]);
+  }
+  if (mode === "dissolve") {
+    if (!real.length) return [null, 0];
+    // Filmed on a real roof, likely at about half speed: patches of the next colour start at random and spread until they cover
+    // the string after about 2 s; it stays whole for half a second, then the next colour starts.
+    const each = (2.5 * 0.884) / k;
+    const spread = (2 * 0.884) / k;
+    const round = Math.floor(sec / each);
+    const zone = 12;
+    let flip = spread;
+    for (let z = Math.floor(i / zone) - 2; z <= Math.floor(i / zone) + 2; z++) {
+      const seed = (z + noise(z, round)) * zone;
+      flip = Math.min(flip, noise(z, round + 0.5) * 0.6 * spread + (Math.abs(i - seed) * 0.884) / (8 * k));
+    }
+    const m = real.length;
+    const [before, after] = [real[(((round - 1) % m) + m) % m], real[round % m]];
+    const w = Math.min(1, Math.max(0, (sec - round * each - flip) / 0.12));
+    return show(w >= 1 ? after : w <= 0 ? before : mixColour(before, after, w), 1);
   }
   if (mode === "firework") {
-    const gap = 2 * beat;
-    const life = Math.min(2, gap);
+    if (!real.length) return [null, 0];
+    // Filmed on a real roof: in any 60 lights a burst starts about once a beat. It flashes white while it widens for a fifth
+    // of a second, turns one of the colours, then breaks into sparks that fly outwards, slow down and fade within about 1.5 s.
+    const zone = 60;
     let best = [null, 0];
-    for (let b = Math.floor(sec / gap); b >= Math.floor(sec / gap) - Math.ceil(life / gap); b--) {
-      const age = sec - b * gap;
-      if (age < 0 || age > life || !real.length) continue;
-      const reach = Math.min(age * 6, 4 + noise(b, 6) * 8);
-      const away = Math.abs(i - Math.floor(noise(b, 5) * n));
-      if (away > reach) continue;
-      const level = (1 - age / life) ** 1.5 * (1 - away / (reach + 1));
-      if (level > best[1]) best = [real[((b % real.length) + real.length) % real.length], level];
+    for (let z = Math.floor((i - 40) / zone); z <= Math.floor((i + 40) / zone); z++) {
+      for (let b = Math.floor(sec / beat) - 2; b <= Math.floor(sec / beat); b++) {
+        const age = sec - (b + 0.8 * noise(b, z + 11)) * beat;
+        if (age < 0 || age > 2.2) continue;
+        const centre = (z + noise(b, z + 12)) * zone;
+        const size = 5 + noise(b, z + 13) * 16;
+        if (age < 0.2) {
+          if (Math.abs(i - centre) <= size * (0.35 + (0.65 * age) / 0.2) && best[1] < 1) best = ["#ffffff", 1];
+          continue;
+        }
+        const colour = real[Math.floor(noise(b, z + 14) * real.length)];
+        const after = age - 0.2;
+        const near = Math.round(i - centre);
+        for (let k = Math.max(-Math.ceil(size), near - 25); k <= Math.min(Math.ceil(size), near + 25); k++) {
+          const life = 0.45 + noise(k, b + z * 7) * 0.9;
+          if (after > life) continue;
+          const speed = k * 2 * (0.6 + 0.8 * noise(k, b + z * 7 + 1));
+          const at = Math.round(centre + k + speed * 0.45 * (1 - Math.exp(-after / 0.45)));
+          const level = (1 - (0.6 * after) / life) * (at === i ? 1 : at - Math.sign(k || 1) === i ? 0.45 : 0);
+          if (level > best[1]) best = [colour, level];
+        }
+      }
     }
     return show(best[0], best[1]);
   }
-  if (mode === "fade") return show(at(i).colour, 0.5 - 0.5 * Math.cos((Math.PI * sec) / beat));
-  if (mode === "solid_fade" || mode === "jump") {
-    if (!real.length) return [null, 0];
-    const phase = sec / (2 * beat);
-    const j = Math.floor(phase) % real.length;
-    if (mode === "jump") return show(real[j], 1);
-    const f = phase - Math.floor(phase);
-    return show(mixColour(real[j], real[(j + 1) % real.length], f * f * (3 - 2 * f)), 1);
+  if (mode === "fade" || mode === "solid_fade") {
+    // Solid fade filmed on a real roof: the whole string fades up in one colour and back down to dark over about 5 s, dark for
+    // about a fifth of a second, then the next colour. Fade is taken to breathe the same way with the pattern in place.
+    const phase = sec / (5.1 / k) + 0.5;
+    const level = Math.max(0, 1.06 * Math.sin(Math.PI * (phase - Math.floor(phase))) - 0.06);
+    if (mode === "fade") return show(at(i).colour, level);
+    return real.length ? show(real[Math.floor(phase) % real.length], level) : [null, 0];
   }
-  if (mode === "strobe") {
-    const b = at(i);
-    const turn = sec / (2 * tick);
-    return show(b.colour, Math.floor(turn) % colors.length === b.j && turn % 1 < 0.35 ? 1 : 0);
+  if (mode === "jump") return real.length ? show(real[Math.floor(sec / (2 * beat)) % real.length], 1) : [null, 0];
+  if (mode === "strobe" || mode === "full_strobe") {
+    // Both filmed on a real roof: they flash about 12 times a second, lit for two-thirds of each flash. Strobe keeps the pattern
+    // in place; Full strobe lights the whole string in one colour and changes colour every 3.5 flashes, so with two colours one
+    // gets 4 flashes and the other 3.
+    // Unless the real speed is asked for, the preview holds flashing to 3 a second, the safe limit for screens: faster
+    // flashing can trigger seizures in people with photosensitive epilepsy.
+    const flash = sec / (look.realFlash ? 0.084 / k : Math.max(0.084 / k, 1 / 3));
+    if (flash % 1 >= 0.67) return [null, 0];
+    if (mode === "strobe") return show(at(i).colour, 1);
+    return real.length ? show(real[Math.floor(Math.floor(flash) / 3.5) % real.length], 1) : [null, 0];
   }
-  if (mode === "full_strobe") return show(at(i).colour, (sec / (2 * tick)) % 1 < 0.35 ? 1 : 0);
   if (kind === "stack") {
     const fill = (sec / tick) % (n + 10);
     return show(at(i).colour, (way === "backward" ? n - 1 - i : i) < fill ? 1 : 0);
@@ -376,7 +450,7 @@ function ledColour(look, i, t, n) {
   return show(at(i).colour, 1);
 }
 
-const TABS = [["live", "Live"], ["effects", "Effects"], ["music", "Music"], ["scenes", "Scenes"], ["schedule", "Schedule"], ["device", "Device"]];
+const TABS = [["live", "Live"], ["schedule", "Schedule"], ["scenes", "Scenes"], ["effects", "Effects"], ["music", "Music"], ["device", "Device"]];
 /* Every month and day a schedule covers, from its first night to its last; an end before the start runs past New Year. */
 function runDays(start, end) {
   const days = [];
@@ -522,6 +596,7 @@ p { margin: 0; }
 .muted, .sub, .note { color: var(--tl-text-2); }
 .sub { font-size: 13px; }
 .note { font-size: 12.5px; }
+.flash-row { margin-top: 10px; }
 .mono { font-family: var(--tl-mono); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
@@ -1663,14 +1738,17 @@ class TrimlightPanel extends HTMLElement {
     const ports = ((this._data.device && this._data.device.ports) || []).map((p, i) => ({ ...p, n: i + 1 })).filter((p) => p.enabled !== false && p.end >= p.start && p.start > 0);
     const leds = ports.reduce((sum, p) => sum + p.end - p.start + 1, 0);
     const caption = ports.length ? `Preview · port ${ports.map((p) => p.n).join(" + ")} · ${leds} LEDs` : "Preview";
+    const flash = /strobe/.test(this._stageLook().motion) ? `<div class="row flash-row"><span class="label">Real flash speed</span><span class="grow"></span>
+        <button class="switch" type="button" role="switch" data-act="real-flash" aria-checked="${!!this._s.realFlash}" aria-label="Real flash speed"></button></div>
+      <p class="note flash-note" ${this._s.realFlash ? "hidden" : ""}>Slowed to 3 flashes a second. Faster flashing can trigger seizures in people with photosensitive epilepsy.</p>` : "";
     if (this._house3d) {
       const side = this._s.side === "back" ? "back" : "front";
       return `<div class="stage is-3d" role="group" aria-label="Approximate preview of the lights on the house"><div class="three-host"></div>
         <div class="turn" role="group" aria-label="Side of the house">${["front", "back"].map((key) => `<button type="button" data-act="turn" data-key="${key}" aria-pressed="${side === key}">${key === "front" ? "Front" : "Back"}</button>`).join("")}</div>
         ${this._canChangeHouse() ? `<button type="button" class="edit-house" data-act="house-edit" aria-label="Change the house" title="Change the house">${svg(ICON.pencil, 16)}</button>` : ""}
-        <span class="hint">Drag to turn</span><span class="caption">${esc(caption)}</span></div>`;
+        <span class="hint">Drag to turn</span><span class="caption">${esc(caption)}</span></div>${flash}`;
     }
-    return `<div class="stage" role="img" aria-label="Approximate preview of the lights on the roofline">${HOUSE}<span class="caption">${esc(caption)}</span></div>`;
+    return `<div class="stage" role="img" aria-label="Approximate preview of the lights on the roofline">${HOUSE}<span class="caption">${esc(caption)}</span></div>${flash}`;
   }
 
   /* What the preview on the current tab shows, in the shape ledColour takes. */
@@ -1714,7 +1792,7 @@ class TrimlightPanel extends HTMLElement {
   _paintStage() {
     const stage = this._content.querySelector(".stage");
     if (!stage) return;
-    const look = this._stageLook();
+    const look = { ...this._stageLook(), realFlash: !!this._s.realFlash };
     const t = this._t;
     const key = `${JSON.stringify(look)}|${t}`;
     if (key === this._paintedKey && stage === this._paintedStage) return;
@@ -3124,6 +3202,12 @@ class TrimlightPanel extends HTMLElement {
         target.textContent = s.playing ? "Pause preview" : "Play preview";
         return;
       }
+      case "real-flash":
+        s.realFlash = !s.realFlash;
+        target.setAttribute("aria-checked", String(s.realFlash));
+        this._content.querySelectorAll(".flash-note").forEach((note) => { note.hidden = s.realFlash; });
+        this._paintedKey = null;
+        return;
       case "turn":
         s.side = key;
         if (this._house3d) this._house3d.face(key);

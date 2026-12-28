@@ -226,4 +226,6 @@ CUSTOM_MODES_V2 = (
     "TWINKLE",
     "FIREWORK",
     "INSIDE OUT",
+    "DISSOLVE",
+    "JUGGLE",
 )

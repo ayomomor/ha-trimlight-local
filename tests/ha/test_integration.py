@@ -556,6 +556,36 @@ def glb(text: bytes) -> bytes:
     return b"glTF" + (2).to_bytes(4, "little") + (20 + len(text)).to_bytes(4, "little") + len(text).to_bytes(4, "little") + b"JSON" + text
 
 
+async def test_dissolve_and_juggle_need_newer_firmware(hass: HomeAssistant, controller, hass_ws_client) -> None:
+    use_fixture(controller, "sync_reply.hex")
+    controller.switch_state = 2
+    entry = await setup_entry(hass)
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": f"{DOMAIN}/state", "entity_id": LIGHT})
+    assert [m["key"] for m in (await ws.receive_json())["result"]["modes"]][-1] == "inside_out"
+    with pytest.raises(ServiceValidationError, match="doesn't have Juggle"):
+        await hass.services.async_call(DOMAIN, "show_pattern", {ATTR_ENTITY_ID: LIGHT, "mode": "juggle", "colors": ["red", "green"]}, blocking=True)
+    with pytest.raises(ServiceValidationError, match="doesn't have Dissolve"):
+        await call(hass, "save_effect", {"name": "Melt", "mode": "dissolve", "colors": ["red", "green"]})
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    tail = bytearray(controller.sync_tail)
+    assert tail[18:20] == bytes.fromhex("1042")
+    tail[18:20] = bytes.fromhex("1053")
+    controller.sync_tail = bytes(tail)
+    entry = await setup_entry(hass)
+    await ws.send_json({"id": 2, "type": f"{DOMAIN}/state", "entity_id": LIGHT})
+    modes = (await ws.receive_json())["result"]["modes"]
+    assert modes[21:] == [{"key": "dissolve", "name": "Dissolve"}, {"key": "juggle", "name": "Juggle"}]
+    await hass.services.async_call(DOMAIN, "show_pattern", {ATTR_ENTITY_ID: LIGHT, "mode": "juggle", "colors": ["red", "green"], "speed": 128}, blocking=True)
+    await settle(hass)
+    sub, data = controller.passthrough[-1]
+    assert (sub, data[:3]) == (Sub.PREVIEW_CUSTOM, bytes((22, 128, 255)))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_page_data_and_file(hass: HomeAssistant, controller, hass_ws_client, hass_client) -> None:
     use_fixture(controller, "sync_reply.hex")
     entry = await setup_entry(hass)
